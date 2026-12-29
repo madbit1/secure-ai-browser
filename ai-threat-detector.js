@@ -148,18 +148,17 @@ class AIThreatDetector {
             });
         }
 
-        // Wildcard pattern matching
+        // Wildcard pattern matching — both explicit *.entries and
+        // subdomains of directly-listed malicious domains
         for (const [pattern, threat] of this.threatDatabase.entries()) {
-            if (pattern.startsWith('*.')) {
-                const baseDomain = pattern.substring(2);
-                if (domain.endsWith(baseDomain)) {
-                    threats.push({
-                        type: 'DOMAIN_PATTERN',
-                        severity: threat.severity,
-                        description: `Matches suspicious pattern: ${pattern}`,
-                        domain
-                    });
-                }
+            const baseDomain = pattern.startsWith('*.') ? pattern.substring(2) : pattern;
+            if (domain !== baseDomain && domain.endsWith('.' + baseDomain)) {
+                threats.push({
+                    type: 'DOMAIN_PATTERN',
+                    severity: threat.severity,
+                    description: `Matches suspicious pattern: ${pattern}`,
+                    domain
+                });
             }
         }
 

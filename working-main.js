@@ -27,6 +27,34 @@ let autoRotateIntervalMs = 60000;
 let killSwitchActive = false;
 let lastExitIp = null;
 let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
+const navApproved = new Set();       // URLs already cleared by the threat gate
+const allowedRiskyHosts = new Set(); // hosts the user chose to proceed to
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Warning interstitial shown when the pre-navigation gate flags a site.
+function warningPage(url, analysis) {
+  const threatRows = (analysis.threats || []).map(t =>
+    `<div style="margin:10px 0;padding:10px;background:#2a1618;border-left:4px solid #f85149;border-radius:4px;">
+      <b>${escapeHtml(t.type)}</b> (${escapeHtml(t.severity)})<br>${escapeHtml(t.description)}
+    </div>`).join('');
+  const isBlocked = analysis.blocked;
+  return `<html><head><title>Site warning</title></head>
+  <body style="font-family:Arial,sans-serif;background:#0d1117;color:#e6edf3;padding:40px;max-width:720px;margin:auto;">
+    <h1 style="color:#f85149;">${isBlocked ? '⛔ Dangerous site blocked' : '⚠️ Suspicious site'}</h1>
+    <p style="word-break:break-all;"><b>${escapeHtml(url)}</b></p>
+    <p>Threat level: <b>${escapeHtml(analysis.protectionLevel)}</b></p>
+    ${threatRows || '<p><i>No specific threats listed.</i></p>'}
+    <p style="margin-top:24px;">
+      <a href="secure://leave" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
+      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed anyway (at your own risk)</a>
+    </p>
+    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. Proceeding adds this host to your allowed list for this session.</p>
+  </body></html>`;
+}
 
 // Per-session fingerprint seed: same seed within the session (stable, non-leaky),
 // new random seed every app launch (fingerprint changes across sessions).
@@ -151,6 +179,56 @@ function createTab(url = 'https://google.com') {
   view.webContents.setWindowOpenHandler(({ url }) => {
     createTab(url);
     return { action: 'deny' }; // Deny the new window, we created a tab instead
+  });
+
+  // Pre-navigation threat gate: every http(s) navigation is intercepted,
+  // the fast URL-level analysis runs BEFORE any page bytes load, and risky
+  // verdicts get a warning interstitial the user can act on.
+  view.webContents.on('will-navigate', (e, navUrl) => {
+    // Interstitial actions
+    if (navUrl.startsWith('secure://proceed')) {
+      e.preventDefault();
+      let target = '';
+      try { target = new URL(navUrl).searchParams.get('url') || ''; } catch (e2) { /* malformed */ }
+      if (/^https?:/i.test(target)) {
+        try { allowedRiskyHosts.add(new URL(target).hostname); } catch (e2) { /* malformed */ }
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+      return;
+    }
+    if (navUrl.startsWith('secure://leave')) {
+      e.preventDefault();
+      if (view.webContents.canGoBack()) view.webContents.goBack();
+      else view.webContents.loadURL('https://google.com');
+      return;
+    }
+    if (!/^https?:/i.test(navUrl)) return; // internal/data URLs pass
+    if (navApproved.has(navUrl)) { navApproved.delete(navUrl); return; }
+    try {
+      if (allowedRiskyHosts.has(new URL(navUrl).hostname)) return;
+    } catch (e2) { /* malformed URL */ }
+
+    e.preventDefault();
+    (async () => {
+      const analysis = threatDetector
+        ? await threatDetector.analyzeWebsite(navUrl)
+        : { blocked: false, protectionLevel: 'LOW', threats: [] };
+      // Adaptive protection: the detector's level follows the last verdict —
+      // stricter after threats, relaxed for clean sites
+      if (threatDetector) threatDetector.protectionLevel = analysis.protectionLevel;
+      if (mainWindow) mainWindow.webContents.send('threat-analysis', analysis);
+      const risky = analysis.blocked ||
+        analysis.protectionLevel === 'HIGH' ||
+        analysis.protectionLevel === 'MAXIMUM';
+      if (risky) {
+        view.webContents.loadURL('data:text/html;charset=utf-8,' +
+          encodeURIComponent(warningPage(navUrl, analysis)));
+      } else {
+        navApproved.add(navUrl);
+        view.webContents.loadURL(navUrl);
+      }
+    })();
   });
   
   tabs.push({ view, url, title: 'New Tab', pinned: false });

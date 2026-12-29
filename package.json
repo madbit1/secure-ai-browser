@@ -13,6 +13,7 @@
     "backend:start:unix": "backend/.venv/bin/python -m backend.main",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "lint": "eslint .",
+    "verify": "npm run lint && npm test && node --check working-main.js && node --check working-preload.js && node --check privacy-preload.js && backend\\.venv\\Scripts\\python.exe -m py_compile backend/main.py backend/tor_control.py backend/emailer.py",
     "rebuild": "electron-rebuild",
     "dist": "electron-builder --win nsis"
   },
