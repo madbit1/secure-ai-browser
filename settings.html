@@ -762,6 +762,13 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Sync from Installed Browsers</div>
+                            <div class="setting-description">Pull <b>new</b> bookmarks from Chrome/Edge/Brave/Opera. One-way only — they never see changes made here, and bookmarks you deleted here won't come back.</div>
+                        </div>
+                        <button class="btn" onclick="importFromBrowsers()">Sync Now</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Export Bookmarks</div>
                             <div class="setting-description">Export to HTML file</div>
                         </div>
@@ -1100,6 +1107,17 @@
             try { return JSON.parse(localStorage.getItem('browser-favorites') || '[]'); } catch (e) { return []; }
         }
 
+        // Tombstones: URLs the user deleted. Browser sync/import skips these
+        // so deletions stick — a manual re-add clears the tombstone.
+        function getFavDeleted() {
+            try { return new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]')); } catch (e) { return new Set(); }
+        }
+        function markFavDeleted(url) {
+            const s = getFavDeleted();
+            s.add(url);
+            localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
+        }
+
         function favRow(f) {
             const u = escapeHtml(f.url).replace(/'/g, "\\'");
             return `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
@@ -1175,6 +1193,7 @@
         }
 
         function deleteFavorite(url) {
+            markFavDeleted(url);
             const favs = getFavorites().filter(f => f.url !== url);
             localStorage.setItem('browser-favorites', JSON.stringify(favs));
             renderFavoritesList();
@@ -2234,20 +2253,21 @@
             }
             const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
             const existing = new Set(favorites.map(f => f.url));
-            let imported = 0;
+            const deleted = getFavDeleted();
+            let imported = 0, skippedDeleted = 0;
             for (const b of result.bookmarks) {
-                if (!existing.has(b.url)) {
-                    existing.add(b.url);
-                    favorites.push({
-                        title: b.title, url: b.url, folder: b.folder || 'Imported',
-                        tags: [], dateAdded: new Date().toISOString(), visitCount: 0
-                    });
-                    imported++;
-                }
+                if (existing.has(b.url)) continue;
+                if (deleted.has(b.url)) { skippedDeleted++; continue; }
+                existing.add(b.url);
+                favorites.push({
+                    title: b.title, url: b.url, folder: b.folder || 'Imported',
+                    tags: [], dateAdded: new Date().toISOString(), visitCount: 0
+                });
+                imported++;
             }
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
             renderFavoritesList();
-            uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported} already existed).`);
+            uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported - skippedDeleted} already existed${skippedDeleted ? `, ${skippedDeleted} skipped — you deleted them here` : ''}).`);
         }
 
         async function renderPluginsList() {

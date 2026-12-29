@@ -1131,6 +1131,7 @@
                 return;
             }
             
+            clearFavDeleted(url);
             favorites.push({ 
                 title: title.trim(), 
                 url, 
@@ -1278,6 +1279,7 @@
                         e.stopPropagation();
                         const globalIndex = favorites.findIndex(f => f.url === fav.url);
                         if (globalIndex > -1) {
+                            markFavDeleted(fav.url);
                             favorites.splice(globalIndex, 1);
                             updateFavoritesList();
                             saveFavorites();
@@ -1312,6 +1314,7 @@
                 menu.appendChild(item('Delete', '#ff6666', () => {
                     const i = favorites.findIndex(f => f.url === fav.url);
                     if (i > -1) {
+                        markFavDeleted(fav.url);
                         favorites.splice(i, 1);
                         saveFavorites();
                         updateFavoritesList();
@@ -1367,6 +1370,22 @@
         
         function saveFavorites() {
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+        }
+
+        // Tombstones: URLs deleted here so browser sync/import doesn't
+        // resurrect them. Manual re-add clears the tombstone.
+        function markFavDeleted(url) {
+            try {
+                const s = new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]'));
+                s.add(url);
+                localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
+            } catch (e) {}
+        }
+        function clearFavDeleted(url) {
+            try {
+                const s = new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]'));
+                if (s.delete(url)) localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
+            } catch (e) {}
         }
         
         function loadFavorites() {
