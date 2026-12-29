@@ -398,13 +398,25 @@
             updateSecurityStatus(analysis);
         });
 
-        // Live Tor status in the toolbar
+        // Live Tor status + always-visible current IP in the toolbar
         function updateTorStatus(enabled, ip) {
             const el = document.getElementById('torStatus');
             if (!el) return;
-            el.textContent = enabled ? (ip ? 'Tor ' + ip : 'Connected') : 'Off';
+            el.textContent = enabled ? (ip ? '🧅 ' + ip : 'Connecting…') : 'Off';
             el.style.color = enabled ? '#3fb950' : '#f85149';
             el.style.fontWeight = 'bold';
+            el.title = enabled ? 'Current Tor exit IP' : 'Tor off — your real IP is exposed';
+        }
+        async function showDirectIp() {
+            const el = document.getElementById('torStatus');
+            if (!el || !window.browserAPI.torVerifyDeep) return;
+            try {
+                const r = await window.browserAPI.torVerifyDeep();
+                if (r.realIp && el.textContent === 'Off') {
+                    el.textContent = 'Direct ' + r.realIp;
+                    el.title = 'Your real IP — not anonymous';
+                }
+            } catch (e) { /* offline */ }
         }
         if (window.browserAPI.onTorStatusChanged) {
             window.browserAPI.onTorStatusChanged(s => {
@@ -412,6 +424,10 @@
                 if (s.rotated && typeof showFavoriteNotification === 'function') {
                     showFavoriteNotification('🧅 New Tor identity: ' + (s.ip || 'unknown'));
                 }
+                if (s.drifted && typeof showFavoriteNotification === 'function') {
+                    showFavoriteNotification('🧅 Tor exit changed to ' + (s.ip || 'unknown') + ' (circuit rotated)');
+                }
+                if (!s.enabled) showDirectIp();
             });
         }
         if (window.browserAPI.onTorKillSwitch) {
@@ -430,7 +446,13 @@
             });
         }
         if (window.browserAPI.torStatus) {
-            window.browserAPI.torStatus().then(s => updateTorStatus(!!(s && s.proxyActive)));
+            window.browserAPI.torStatus().then(s => {
+                const on = !!(s && s.proxyActive);
+                updateTorStatus(on);
+                if (!on) showDirectIp();
+            });
+        } else {
+            showDirectIp();
         }
         
         // Listen for cookie handling notifications

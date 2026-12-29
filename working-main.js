@@ -388,6 +388,7 @@ async function enableTor() {
   torEnabled = true;
   const verify = await verifyTor();
   if (verify.isTor && verify.ip) lastExitIp = verify.ip;
+  startTorWatchdog();
   return { success: true, verify };
 }
 
@@ -398,6 +399,7 @@ async function disableTor() {
     clearInterval(autoRotateTimer);
     autoRotateTimer = null;
   }
+  stopTorWatchdog();
   await session.defaultSession.setProxy({ mode: 'direct' });
   await backendCall('post', '/tor/stop');
   return { success: true };
@@ -438,6 +440,34 @@ async function engageKillSwitch(reason) {
   })();
 }
 
+// Continuous verification: while Tor is enabled, re-prove the path every
+// 15s. IP drift is normal (Tor rotates circuits ~every 10 min) — we just
+// update the display. What matters is IsTor staying true; if it doesn't,
+// the kill switch blocks all traffic rather than leaking.
+let torWatchdogTimer = null;
+const TOR_WATCHDOG_MS = 15000;
+
+function startTorWatchdog() {
+  if (torWatchdogTimer) return;
+  torWatchdogTimer = setInterval(async () => {
+    if (!torEnabled) { stopTorWatchdog(); return; }
+    const verify = await verifyTor();
+    if (!verify.isTor) {
+      await engageKillSwitch('periodic verification failed' + (verify.error ? ': ' + verify.error : ''));
+      return;
+    }
+    const drifted = !!(verify.ip && lastExitIp && verify.ip !== lastExitIp);
+    if (verify.ip) lastExitIp = verify.ip;
+    if (mainWindow) {
+      mainWindow.webContents.send('tor-status-changed', { enabled: true, ip: verify.ip, drifted });
+    }
+  }, TOR_WATCHDOG_MS);
+}
+
+function stopTorWatchdog() {
+  if (torWatchdogTimer) { clearInterval(torWatchdogTimer); torWatchdogTimer = null; }
+}
+
 function setAutoRotate(enabled, intervalSec) {
   if (autoRotateTimer) {
     clearInterval(autoRotateTimer);
@@ -470,12 +500,14 @@ async function getTorStatus() {
 
 ipcMain.handle('tor-enable', async () => {
   const result = await enableTor();
-  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled });
+  if (mainWindow) {
+    mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled, ip: lastExitIp });
+  }
   return result;
 });
 ipcMain.handle('tor-disable', async () => {
   const result = await disableTor();
-  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled });
+  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled, ip: null });
   return result;
 });
 ipcMain.handle('tor-status', async () => await getTorStatus());
