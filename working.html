@@ -337,6 +337,7 @@
         <button data-tb="plugins" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
         <button data-tb="reader" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
         <button data-tb="theme" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark theme">🌙</button>
+        <button data-tb="help" onclick="openHelp()" title="Help & how protection works">❓</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
@@ -466,6 +467,10 @@
 
         function openPluginsPage() {
             window.browserAPI.createTab('secure://settings#plugins');
+        }
+
+        function openHelp() {
+            window.browserAPI.createTab('secure://settings#help');
         }
         
         async function openDownloads() {
@@ -662,7 +667,7 @@
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
             go: true, bookmark: true, newtab: true, tortoggle: true,
-            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true
+            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true, help: true
         };
         function applyToolbarConfig() {
             let cfg = {};
@@ -675,6 +680,20 @@
         applyToolbarConfig();
         window.addEventListener('storage', e => {
             if (e.key === 'browser-toolbar') applyToolbarConfig();
+            if (e.key === 'browser-settings') {
+                try {
+                    const s = JSON.parse(e.newValue || '{}');
+                    if (s.favoritesBarVisible !== undefined) {
+                        favoritesBarVisible = !!s.favoritesBarVisible;
+                        document.getElementById('favoritesBar').classList.toggle('show', favoritesBarVisible);
+                        if (favoritesBarVisible) updateFavoritesList();
+                    }
+                    if (s.darkMode !== undefined) {
+                        darkMode = !!s.darkMode;
+                        document.body.classList.toggle('dark-mode', darkMode);
+                    }
+                } catch (err) {}
+            }
             if (e.key === 'browser-favorites') { loadFavorites(); updateStarButton(); }
             if (['browser-theme', 'browser-theme-colors', 'browser-bg-image'].includes(e.key)) {
                 applyAppearance();

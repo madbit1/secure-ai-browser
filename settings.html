@@ -249,6 +249,7 @@
             <div class="nav-item" onclick="showSection('plugins')">🧩 Protection List</div>
             <div class="nav-item" onclick="showSection('extensions')">📦 Extensions</div>
             <div class="nav-item" onclick="showSection('tests')">🧪 Tests</div>
+            <div class="nav-item" onclick="showSection('help')">❓ Help &amp; Guide</div>
         </div>
         
         <div class="settings-content">
@@ -857,6 +858,81 @@
                     <div id="testOutput"></div>
                 </div>
             </div>
+
+            <!-- Help & Guide -->
+            <div id="help" class="section">
+                <div class="setting-group">
+                    <h3>❓ How this browser protects you</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            <b>Every page is checked before it loads.</b> When you navigate, a fast local check runs
+                            against a 230k+ domain blocklist, threat patterns and suspicious signals — before a single
+                            byte of the site is downloaded. Risky sites get a warning page; you choose to leave or
+                            proceed (and "trust" still gets scanned — it's a preference, not a bypass).<br><br>
+
+                            <b>Layers, not magic.</b> Think of it as filters working together: the blocklist stops known
+                            trackers/malware hosts, heuristics catch suspicious content and scripts, the fingerprint
+                            shield makes you look generic, and optionally a <b>local AI model</b> reviews the page after
+                            it loads and can escalate a warning. No single layer is perfect — that's why there are
+                            several.<br><br>
+
+                            <b>🧅 Tor</b> routes all traffic through the Tor network so sites (and your ISP) see the
+                            exit node's IP, not yours. 🧅 Check compares your real vs exit IP to prove it. If
+                            verification fails, the <b>kill switch</b> blocks traffic rather than leak. In censored
+                            networks use <b>bridges</b> (Tor section → Snowflake needs no setup).<br><br>
+
+                            <b>🔐 Vaults.</b> Passwords live in an AES-256-GCM vault behind your master password and
+                            lock after inactivity. Card details live in a separate stricter wallet: masked by default,
+                            every reveal needs the wallet password, autofill only for 3 minutes. Both stay on this
+                            device.<br><br>
+
+                            <b>📦 Containers.</b> Right-click <b>+ Tab</b> to open tabs in isolated sessions —
+                            Work logged into work accounts, Banking for banks, Temporary wiped on quit. Cookies and
+                            logins never cross containers.<br><br>
+
+                            <b>What we can't do.</b> A green check means <i>nothing detected</i>, not "guaranteed safe" —
+                            brand-new phishing sites on clean domains can slip past any blocker (this is true for every
+                            browser). Tor hides your IP but a site's country detection still shows the exit's country —
+                            that's proof it's working, not a leak. Keep passwords and card details for sites you
+                            recognize; the tools reduce risk, they don't remove it.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <h3>⌨️ Everyday controls</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.8;">
+                            <b>Ctrl+T/W</b> new/close tab · <b>Ctrl+Tab, Ctrl+1-9</b> switch tabs ·
+                            <b>Ctrl+Shift+T</b> reopen closed tab · <b>Ctrl+L</b> address bar ·
+                            <b>Ctrl+R</b> reload · <b>Ctrl+F</b> search favorites ·
+                            <b>Right-click</b> menus for copy/paste/navigation · <b>F12</b> dev tools (dev mode).<br>
+                            Drag tabs to reorder · right-click a tab to pin (pinned tabs shrink to the site icon) ·
+                            🛡 badge shows what we found on the current site · 📖 reader mode for articles ·
+                            🌓 theme, colors and background in Settings → Appearance · toolbar buttons hide/show in
+                            Settings → Toolbar.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <h3>🧪 Prove it yourself</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Security Tests</div>
+                            <div class="setting-description">Fingerprinting, DNS-leak, Tor and threat-detection tests are under the Tests tab — run them any time to verify protection is active.</div>
+                        </div>
+                        <button class="btn" onclick="showSection('tests')">Open Tests</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Deep integrity check</div>
+                            <div class="setting-description">Vault/blocklist/shield/Tor audit — also runs automatically when the browser is idle.</div>
+                        </div>
+                        <button class="btn" onclick="runDeepCheck()">Run Now</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -929,11 +1005,15 @@
             
             // Apply the setting immediately
             switch(setting) {
-                case 'favoritesBar':
-                    if (window.parent && window.parent.toggleFavoritesBar) {
-                        window.parent.toggleFavoritesBar();
-                    }
+                case 'favoritesBar': {
+                    // Chrome lives in another document: signal via shared
+                    // localStorage — working.html watches 'browser-settings'.
+                    let s = {};
+                    try { s = JSON.parse(localStorage.getItem('browser-settings') || '{}'); } catch (e) {}
+                    s.favoritesBarVisible = isActive;
+                    localStorage.setItem('browser-settings', JSON.stringify(s));
                     break;
+                }
                 case 'darkMode':
                     if (window.parent && window.parent.toggleDarkMode) {
                         window.parent.toggleDarkMode();
@@ -945,6 +1025,11 @@
                 default:
                     console.log(`Toggle ${setting}:`, isActive);
             }
+        }
+
+        async function runDeepCheck() {
+            const r = await window.browserAPI?.secDeepCheckNow?.();
+            showNotification('Deep check started — a toast will report results', 'info');
         }
 
         async function clearData(what) {
@@ -2126,6 +2211,12 @@
             if (httpsTog && s.httpsOnly !== undefined) httpsTog.classList.toggle('active', !!s.httpsOnly);
             const lockEl = document.getElementById('vaultLockMin');
             if (lockEl && s.vaultAutoLockMin) lockEl.value = s.vaultAutoLockMin;
+            // Favorites-bar toggle mirrors the chrome's saved setting
+            try {
+                const bs = JSON.parse(localStorage.getItem('browser-settings') || '{}');
+                const fb = document.querySelector('.toggle[onclick*="favoritesBar"]');
+                if (fb && bs.favoritesBarVisible !== undefined) fb.classList.toggle('active', !!bs.favoritesBarVisible);
+            } catch (e) {}
         }
         loadAppFeatures();
 
