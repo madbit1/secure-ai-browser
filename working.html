@@ -300,9 +300,25 @@
         .favdd-row a:hover { text-decoration: underline; }
         .favdd-row .dom { color: var(--text-dim); font-size: 11px; max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .favdd-row .del { color: #f85149; background: none; border: none; cursor: pointer; font-size: 15px; padding: 2px 7px; border-radius: 4px; opacity: .5; }
-        .favdd-row:hover .del { opacity: 1; }
+        .favdd-row .pin { background: none; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px; border-radius: 4px; opacity: .55; }
+        .favdd-row .pin.on { opacity: 1; }
+        .favdd-row:hover .del, .favdd-row:hover .pin { opacity: 1; }
         .favdd-row .del:hover { background: rgba(248,81,73,.15); }
+        .favdd-row .pin:hover { background: rgba(243,156,18,.15); }
         .favdd-foot { border-top: 1px solid var(--border); padding: 8px 12px; text-align: right; }
+
+        /* Ctrl+K quick launcher */
+        #quickLaunch { display: none; position: fixed; inset: 0; z-index: 999998; background: rgba(0,0,0,.45); align-items: flex-start; justify-content: center; }
+        .ql-box { margin-top: 12vh; width: 560px; max-width: 92vw; background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.4); overflow: hidden; }
+        .ql-box input { width: 100%; padding: 13px 16px; border: none; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font-size: 15px; outline: none; box-sizing: border-box; }
+        #qlResults { max-height: 46vh; overflow-y: auto; padding: 6px; }
+        .ql-sec { color: var(--text-dim); font-size: 11px; font-weight: 600; padding: 6px 10px 2px; text-transform: uppercase; letter-spacing: .04em; }
+        .ql-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
+        .ql-row.sel { background: var(--border); }
+        .ql-row .t { flex: 1; min-width: 0; color: var(--text); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ql-row .d { color: var(--text-dim); font-size: 11px; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ql-row .b { font-size: 11px; }
+        .ql-hint { color: var(--text-dim); font-size: 11px; padding: 8px 12px; border-top: 1px solid var(--border); }
         .favdd-foot a { color: var(--accent, #58a6ff); font-size: 12px; cursor: pointer; text-decoration: none; }
         #favAllBtn { background: var(--surface-2, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 
@@ -383,6 +399,14 @@
         <div id="favoritesList" style="display: contents;"></div>
     </div>
     <div id="favDropdown"></div>
+
+    <div id="quickLaunch" onclick="if (event.target === this) closeQuickLaunch()">
+        <div class="ql-box">
+            <input id="qlInput" placeholder="Type to jump to a favorite — ⭐ pinned & 🔥 most-visited float to the top">
+            <div id="qlResults"></div>
+            <div class="ql-hint">Ctrl+K · ↑↓ choose · Enter open · Esc close — pin favorites in the ▾ All menu</div>
+        </div>
+    </div>
 
     <div id="safetyPanel">
         <h4>🛡️ Site Safety — <span id="safetyHost">…</span>
@@ -1269,6 +1293,17 @@
                     const dom = document.createElement('span');
                     dom.className = 'dom';
                     dom.textContent = favHostOf(fav.url);
+                    const pin = document.createElement('button');
+                    pin.className = 'pin' + (fav.pinned ? ' on' : '');
+                    pin.textContent = fav.pinned ? '⭐' : '☆';
+                    pin.title = fav.pinned ? 'Unpin — remove from top picks' : 'Pin — top of Ctrl+K list & favorites bar';
+                    pin.onclick = e => {
+                        e.stopPropagation();
+                        fav.pinned = !fav.pinned;
+                        saveFavorites();
+                        updateFavoritesList();
+                        renderFavDropdown();
+                    };
                     const del = document.createElement('button');
                     del.className = 'del';
                     del.textContent = '×';
@@ -1285,6 +1320,7 @@
                     };
                     row.appendChild(a);
                     row.appendChild(dom);
+                    row.appendChild(pin);
                     row.appendChild(del);
                     body.appendChild(row);
                 });
@@ -1395,16 +1431,18 @@
             const favoritesList = document.getElementById('favoritesList');
             favoritesList.innerHTML = '';
             
-            // Group favorites by folder
+            // Group favorites by folder — pinned items get their own
+            // leading group so they always sit at the front of the bar.
             const folders = {};
             favorites.forEach(fav => {
-                const folder = fav.folder || 'General';
+                const folder = fav.pinned ? '⭐ Pinned' : (fav.folder || 'General');
                 if (!folders[folder]) folders[folder] = [];
                 folders[folder].push(fav);
             });
             
-            // Sort folders and show them
-            Object.keys(folders).sort().forEach(folderName => {
+            // Pinned group first, then folders alphabetically
+            Object.keys(folders).sort((a, b) =>
+                a === '⭐ Pinned' ? -1 : b === '⭐ Pinned' ? 1 : a.localeCompare(b)).forEach(folderName => {
                 if (Object.keys(folders).length > 1) {
                     // Add folder separator
                     const folderSeparator = document.createElement('span');
@@ -1472,6 +1510,96 @@
             }
         }
         
+        // Ctrl+K quick launcher — type-ahead over favorites; empty state
+        // shows pinned + most-visited. Ranking: text match + pin boost +
+        // visit count, so the "special" list builds itself.
+        let qlItems = [], qlIndex = 0;
+
+        function qlScore(fav, q) {
+            if (!q) return (fav.pinned ? 1000 : 0) + (fav.visitCount || 0);
+            const t = (fav.title || '').toLowerCase();
+            const u = (fav.url || '').toLowerCase();
+            let s = 0;
+            if (t.startsWith(q)) s += 60; else if (t.includes(q)) s += 30;
+            if (u.includes(q)) s += 15;
+            if ((fav.folder || '').toLowerCase().includes(q)) s += 5;
+            if (s) s += (fav.pinned ? 25 : 0) + Math.min(fav.visitCount || 0, 20);
+            return s;
+        }
+
+        function renderQL() {
+            const inp = document.getElementById('qlInput');
+            const res = document.getElementById('qlResults');
+            const q = inp.value.toLowerCase().trim();
+            qlItems = favorites
+                .map(f => ({ f, s: qlScore(f, q) }))
+                .filter(x => x.s > 0)
+                .sort((a, b) => b.s - a.s)
+                .slice(0, 12)
+                .map(x => x.f);
+            qlIndex = Math.min(qlIndex, Math.max(qlItems.length - 1, 0));
+            res.innerHTML = qlItems.length
+                ? `<div class="ql-sec">${q ? 'Matches' : '⭐ Pinned & 🔥 most visited'}</div>` : '';
+            qlItems.forEach((fav, i) => {
+                const row = document.createElement('div');
+                row.className = 'ql-row' + (i === qlIndex ? ' sel' : '');
+                const badges = (fav.pinned ? '<span class="b">⭐</span>' : '') +
+                    (fav.visitCount ? `<span class="b">🔥${fav.visitCount}</span>` : '');
+                row.innerHTML =
+                    `<span class="t">${escapeHtml(fav.title || fav.url)}</span>` +
+                    `<span class="d">${escapeHtml(favHostOf(fav.url))}</span>${badges}`;
+                row.onclick = () => qlOpen(fav);
+                row.onmousemove = () => { if (qlIndex !== i) { qlIndex = i; renderQL(); } };
+                res.appendChild(row);
+            });
+            if (!qlItems.length) {
+                res.innerHTML = '<div class="ql-sec">No matching favorites — pin some in the ▾ All menu</div>';
+            }
+        }
+
+        function qlOpen(fav) {
+            closeQuickLaunch();
+            if (!/^https?:/i.test(fav.url)) {
+                showFavoriteNotification('Not a web link: ' + (fav.url || fav.title));
+                return;
+            }
+            fav.visitCount = (fav.visitCount || 0) + 1;
+            saveFavorites();
+            pendingFavNav = favKey(fav.url);
+            window.browserAPI.navigate(fav.url);
+        }
+
+        function openQuickLaunch() {
+            const ov = document.getElementById('quickLaunch');
+            ov.style.display = 'flex';
+            const inp = document.getElementById('qlInput');
+            inp.value = '';
+            qlIndex = 0;
+            renderQL();
+            if (window.browserAPI && window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(true);
+            inp.focus();
+        }
+
+        function closeQuickLaunch() {
+            document.getElementById('quickLaunch').style.display = 'none';
+            if (window.browserAPI && window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(false);
+        }
+
+        document.addEventListener('keydown', e => {
+            const open = document.getElementById('quickLaunch').style.display === 'flex';
+            if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                open ? closeQuickLaunch() : openQuickLaunch();
+                return;
+            }
+            if (!open) return;
+            if (e.key === 'Escape') { e.preventDefault(); closeQuickLaunch(); return; }
+            if (e.key === 'ArrowDown') { e.preventDefault(); qlIndex = Math.min(qlIndex + 1, qlItems.length - 1); renderQL(); return; }
+            if (e.key === 'ArrowUp') { e.preventDefault(); qlIndex = Math.max(qlIndex - 1, 0); renderQL(); return; }
+            if (e.key === 'Enter') { e.preventDefault(); if (qlItems[qlIndex]) qlOpen(qlItems[qlIndex]); return; }
+        });
+        document.getElementById('qlInput').addEventListener('input', () => { qlIndex = 0; renderQL(); });
+
         // Favorites management lives in the Settings tab
         function showFavoritesManager() {
             window.browserAPI.createTab('secure://settings#favorites');
