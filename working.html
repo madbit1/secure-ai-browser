@@ -609,9 +609,13 @@
                 });
             }
         }
-        function goHome() { 
-            document.getElementById('urlInput').value = 'https://google.com';
-            window.browserAPI.navigate('https://google.com'); 
+        function getHomepage() {
+            return localStorage.getItem('browser-homepage') || 'https://google.com';
+        }
+        function goHome() {
+            const hp = getHomepage();
+            document.getElementById('urlInput').value = hp;
+            window.browserAPI.navigate(hp);
         }
         
         function navigate() {
@@ -629,7 +633,7 @@
         }
         
         function newTab() {
-            window.browserAPI.createTab('https://google.com');
+            window.browserAPI.createTab(getHomepage());
         }
 
         // Containers: right-click "+ Tab" → pick an isolated session

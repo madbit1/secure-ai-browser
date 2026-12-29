@@ -233,7 +233,7 @@
 <body>
     <div class="settings-container">
         <div class="settings-header">
-            <h1>🛡️ Secure AI Browser Settings</h1>
+            <h1>🛡️ Secure AI Browser Settings <span id="hdrVersion" style="font-weight:400;font-size:13px;color:var(--text-dim);"></span></h1>
             <p>Configure your secure browsing experience</p>
         </div>
         
@@ -274,9 +274,9 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Home Page</div>
-                            <div class="setting-description">Default page when opening new tabs</div>
+                            <div class="setting-description">Default page for 🏠 and new tabs</div>
                         </div>
-                        <input type="text" value="https://google.com" id="homepage">
+                        <input type="text" id="homepage" placeholder="https://example.com" onchange="saveHomepage()">
                     </div>
                     <div class="setting-item">
                         <div>
@@ -2651,8 +2651,21 @@
             window.browserAPI.appVersion().then(v => {
                 const el = document.getElementById('aboutVersion');
                 if (el) el.textContent = ' v' + v;
+                const hdr = document.getElementById('hdrVersion');
+                if (hdr) hdr.textContent = 'v' + v;
             });
         }
+
+        // --- Home page ---
+        function saveHomepage() {
+            const el = document.getElementById('homepage');
+            let v = (el.value || '').trim();
+            if (v && !/^https?:\/\//i.test(v)) v = 'https://' + v;
+            el.value = v;
+            localStorage.setItem('browser-homepage', v || 'https://google.com');
+        }
+        document.getElementById('homepage').value =
+            localStorage.getItem('browser-homepage') || 'https://google.com';
 
         // --- Updates ---
         async function manualUpdateCheck() {
