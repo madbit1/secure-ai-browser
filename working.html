@@ -393,7 +393,8 @@
 
     <div id="favoritesBar">
         <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
-        <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit or delete">▾ All</button>
+        <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit, pin or delete">▾ All</button>
+        <button id="quickLaunchBtn" onclick="openQuickLaunch()" title="Quick launcher — pinned & most-visited favorites (Ctrl+K)">⚡</button>
         <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
         <button onclick="showFavoritesManager()" style="margin-left: 10px;" title="Organize favorites">⚙️</button>
         <div id="favoritesList" style="display: contents;"></div>
@@ -1034,11 +1035,13 @@
         // Enhanced Favorites functions
         function addCurrentToFavorites() {
             const url = document.getElementById('urlInput').value;
-            const title = currentTabs.find(tab => tab.active)?.title || 'New Tab';
-            
-            if (url && !favorites.find(fav => fav.url === url)) {
-                showAddToFavoritesDialog();
+            if (!url) {
+                showFavoriteNotification('Navigate to a page first');
+                return;
             }
+            // The dialog adapts: Add mode for new pages, Edit/Remove mode
+            // when the current page is already a favorite.
+            showAddToFavoritesDialog();
         }
         
         function toggleFavoriteCurrentPage() {
@@ -1283,7 +1286,7 @@
                     a.title = fav.url;
                     a.onclick = e => {
                         e.preventDefault();
-                        dd.classList.remove('open');
+                        setFavDropdownOpen(false);
                         if (/^https?:/i.test(fav.url)) {
                             fav.visitCount = (fav.visitCount || 0) + 1;
                             saveFavorites();
@@ -1327,9 +1330,19 @@
             });
         }
 
+        function setFavDropdownOpen(open) {
+            const dd = document.getElementById('favDropdown');
+            dd.classList.toggle('open', open);
+            // The dropdown extends below the chrome into the BrowserView
+            // region — the view must be pushed down or it paints over it.
+            if (window.browserAPI && window.browserAPI.setChromeOverlay) {
+                window.browserAPI.setChromeOverlay(open);
+            }
+        }
+
         function toggleFavDropdown() {
             const dd = document.getElementById('favDropdown');
-            if (dd.classList.contains('open')) { dd.classList.remove('open'); return; }
+            if (dd.classList.contains('open')) { setFavDropdownOpen(false); return; }
             const bar = document.getElementById('favoritesBar').getBoundingClientRect();
             dd.style.top = (bar.bottom + 4) + 'px';
             dd.innerHTML =
@@ -1338,15 +1351,15 @@
                 '<div class="favdd-foot"><a id="favddManage">Manage all in Settings →</a></div>';
             dd.querySelector('.favdd-head input').oninput = renderFavDropdown;
             dd.querySelector('#favddManage').onclick = () => {
-                dd.classList.remove('open');
+                setFavDropdownOpen(false);
                 showFavoritesManager();
             };
             renderFavDropdown();
-            dd.classList.add('open');
+            setFavDropdownOpen(true);
             setTimeout(() => dd.querySelector('.favdd-head input').focus(), 50);
             setTimeout(() => document.addEventListener('click', function close(e) {
                 if (!dd.contains(e.target) && e.target.id !== 'favAllBtn') {
-                    dd.classList.remove('open');
+                    setFavDropdownOpen(false);
                     document.removeEventListener('click', close);
                 }
             }), 0);
