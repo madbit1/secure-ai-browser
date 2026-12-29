@@ -79,6 +79,7 @@ const browserAPI = {
   extLoadUnpacked: () => ipcRenderer.invoke('ext:loadUnpacked'),
   extListChrome: () => ipcRenderer.invoke('ext:listChrome'),
   extRemoveChrome: (id) => ipcRenderer.invoke('ext:removeChrome', id),
+  extToggleChrome: (id) => ipcRenderer.invoke('ext:toggleChrome', id),
   secLastCheck: () => ipcRenderer.invoke('sec:lastCheck'),
   secDeepCheckNow: () => ipcRenderer.invoke('sec:deepCheckNow'),
   clearData: (what) => ipcRenderer.invoke('clear-data', what),

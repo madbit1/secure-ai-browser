@@ -1347,6 +1347,7 @@ function saveChromeExtStore() {
 
 async function loadChromeExtensionsInto(ses) {
   for (const stored of chromeExtensions) {
+    if (stored.enabled === false) continue;
     try {
       const ext = await ses.loadExtension(stored.path, { allowFileAccess: true });
       stored.id = ext.id; // refresh — id is derived from the manifest key
@@ -1377,7 +1378,7 @@ ipcMain.handle('ext:loadUnpacked', async () => {
     for (const ses of containerSessions.values()) {
       try { await ses.loadExtension(dir, { allowFileAccess: true }); } catch (e) { /* per-session */ }
     }
-    chromeExtensions.push({ id: ext.id, path: dir, name: ext.name, version: ext.version });
+    chromeExtensions.push({ id: ext.id, path: dir, name: ext.name, version: ext.version, enabled: true });
     saveChromeExtStore();
     return { ok: true, name: ext.name, version: ext.version };
   } catch (e) {
@@ -1386,7 +1387,31 @@ ipcMain.handle('ext:loadUnpacked', async () => {
 });
 
 ipcMain.handle('ext:listChrome', () =>
-  chromeExtensions.map(({ id, name, version, path: p, missing }) => ({ id, name, version, path: p, missing: !!missing })));
+  chromeExtensions.map(({ id, name, version, path: p, missing, enabled }) =>
+    ({ id, name, version, path: p, missing: !!missing, enabled: enabled !== false })));
+
+ipcMain.handle('ext:toggleChrome', async (_e, id) => {
+  const stored = chromeExtensions.find(x => x.id === id);
+  if (!stored) return { ok: false };
+  const enabling = stored.enabled === false;
+  const sessions = [session.defaultSession, ...containerSessions.values()];
+  if (enabling) {
+    for (const ses of sessions) {
+      try {
+        const ext = await ses.loadExtension(stored.path, { allowFileAccess: true });
+        stored.id = ext.id;
+      } catch (e) { /* already loaded or path gone */ }
+    }
+    stored.enabled = true;
+  } else {
+    for (const ses of sessions) {
+      try { ses.removeExtension(stored.id); } catch (e) { /* not loaded there */ }
+    }
+    stored.enabled = false;
+  }
+  saveChromeExtStore();
+  return { ok: true, enabled: stored.enabled };
+});
 
 ipcMain.handle('ext:removeChrome', async (_e, id) => {
   const stored = chromeExtensions.find(x => x.id === id);

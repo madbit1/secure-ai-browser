@@ -657,10 +657,11 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Vault Management</div>
-                            <div class="setting-description">Import, export, and manage vault data</div>
+                            <div class="setting-description">Import, export, and manage vault data. CSV is plain text — KeePassXC and other managers can import it; delete the file afterwards.</div>
                         </div>
                         <div>
                             <button class="btn success" onclick="exportVault()">📥 Export</button>
+                            <button class="btn" onclick="exportVaultCSV()" style="margin-left: 5px;" title="CSV for KeePassXC / other password managers">📥 CSV</button>
                             <button class="btn" onclick="importVault()" style="margin-left: 5px;">📤 Import</button>
                             <button class="btn" onclick="showVaultManager()" style="margin-left: 5px;">🗂️ Manage</button>
                         </div>
@@ -1813,7 +1814,29 @@
             
             showNotification('Vault exported successfully!', 'success');
         }
-        
+
+        // CSV export in a column layout KeePassXC/other managers can map
+        // directly: Title,Username,Password,URL,Notes. Plain text — the
+        // user is told to delete the file after importing elsewhere.
+        function exportVaultCSV() {
+            if (!vaultUnlocked) {
+                uiAlert('Please unlock vault first');
+                return;
+            }
+            const esc = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+            const rows = ['"Title","Username","Password","URL","Notes"']
+                .concat(storedPasswords.map(e =>
+                    [e.title, e.username, e.password, e.url, ''].map(esc).join(',')));
+            const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'vault-export.csv';
+            a.click();
+            URL.revokeObjectURL(url);
+            showNotification('CSV exported — import it into your password manager, then delete the file (it is plain text).', 'success');
+        }
+
         function importVault() {
             if (!vaultUnlocked) {
                 uiAlert('Please unlock vault first');
@@ -2059,7 +2082,12 @@
                         <div style="font-weight:600">${escapeHtml(ext.name || ext.id)} <span class="setting-description">v${escapeHtml(ext.version || '?')}</span></div>
                         <div class="setting-description">${escapeHtml(ext.path)}${ext.missing ? ' — folder not found (not loaded)' : ''}</div>
                     </div>
+                    <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle" title="Enable / disable"></div>
                     <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
+                row.querySelector('[data-act="toggle"]').onclick = async (e) => {
+                    const r = await api.extToggleChrome(ext.id);
+                    if (r.ok) e.target.classList.toggle('active', r.enabled);
+                };
                 row.querySelector('[data-act="del"]').onclick = async () => {
                     if (await uiConfirm(`Remove extension "${ext.name || ext.id}"?`)) {
                         await api.extRemoveChrome(ext.id);
