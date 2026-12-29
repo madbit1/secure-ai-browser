@@ -686,6 +686,7 @@
                     if (s.favoritesBarVisible !== undefined) {
                         favoritesBarVisible = !!s.favoritesBarVisible;
                         document.getElementById('favoritesBar').classList.toggle('show', favoritesBarVisible);
+                        syncFavSearchVisibility();
                         if (favoritesBarVisible) updateFavoritesList();
                     }
                     if (s.darkMode !== undefined) {
@@ -1294,8 +1295,15 @@
             } else {
                 favBar.classList.remove('show');
             }
-            
+            syncFavSearchVisibility();
             saveSettings();
+        }
+
+        // Search stays visible whenever the bar is — a huge list needs a
+        // permanent filter, not a hidden shortcut.
+        function syncFavSearchVisibility() {
+            const s = document.getElementById('favoritesSearch');
+            if (s) s.style.display = favoritesBarVisible ? 'inline-block' : 'none';
         }
         
         function toggleDarkMode() {
@@ -1338,6 +1346,7 @@
                     document.getElementById('favoritesBar').classList.add('show');
                 }
             }
+            syncFavSearchVisibility();
         }
         
         // Initialize on load

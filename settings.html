@@ -759,9 +759,24 @@
                         <div style="display:flex;justify-content:space-between;align-items:center;">
                             <div>
                                 <div class="setting-label">Manage Favorites</div>
-                                <div class="setting-description">Open or remove saved favorites</div>
+                                <div class="setting-description">Search, filter and organize saved favorites</div>
                             </div>
                             <span id="favCount" class="setting-description"></span>
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:10px;">
+                            <input type="text" id="favSearchInput" placeholder="Search title, url, folder, #tag…" oninput="renderFavoritesList()"
+                                style="flex:1;padding:7px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:13px;">
+                            <select id="favFolderFilter" onchange="renderFavoritesList()"
+                                style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px;">
+                                <option value="">All folders</option>
+                            </select>
+                            <select id="favSort" onchange="renderFavoritesList()"
+                                style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px;">
+                                <option value="folder">By folder</option>
+                                <option value="az">A–Z</option>
+                                <option value="recent">Recently added</option>
+                                <option value="visited">Most visited</option>
+                            </select>
                         </div>
                         <div id="favManageList" style="margin-top: 10px; max-height: 400px; overflow-y: auto;"></div>
                     </div>
@@ -962,6 +977,18 @@
             try { return JSON.parse(localStorage.getItem('browser-favorites') || '[]'); } catch (e) { return []; }
         }
 
+        function favRow(f) {
+            const u = escapeHtml(f.url).replace(/'/g, "\\'");
+            return `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
+                `<div style="flex:1;min-width:0;"><b style="font-size:13px;">${escapeHtml(f.title)}</b><br>` +
+                `<small style="color:var(--text-dim);word-break:break-all;">${escapeHtml(f.url)}</small>` +
+                `${f.tags && f.tags.length ? `<br><small style="color:var(--accent);">${f.tags.map(t => '#' + escapeHtml(t)).join(' ')}</small>` : ''}` +
+                `</div>` +
+                `<button class="btn" style="padding:4px 10px;" onclick="openFavorite('${u}')">Open</button>` +
+                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="deleteFavorite('${u}')">Delete</button>` +
+                `</div>`;
+        }
+
         function renderFavoritesList() {
             const container = document.getElementById('favManageList');
             const counter = document.getElementById('favCount');
@@ -972,19 +999,51 @@
                 container.innerHTML = '<i style="color:var(--text-dim)">No favorites yet — use ☆ or 📚 Bookmark in the browser.</i>';
                 return;
             }
-            const folders = {};
-            favs.forEach(f => { (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f); });
+
+            // Populate folder filter once per render set
+            const folderSel = document.getElementById('favFolderFilter');
+            if (folderSel) {
+                const cur = folderSel.value;
+                const names = [...new Set(favs.map(f => f.folder || 'General'))].sort();
+                folderSel.innerHTML = '<option value="">All folders</option>' +
+                    names.map(n => `<option value="${escapeHtml(n)}" ${n === cur ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
+            }
+
+            // Filter
+            const q = (document.getElementById('favSearchInput')?.value || '').toLowerCase().trim();
+            const folderFilter = document.getElementById('favFolderFilter')?.value || '';
+            let shown = favs.filter(f =>
+                (!folderFilter || (f.folder || 'General') === folderFilter) &&
+                (!q ||
+                    (f.title || '').toLowerCase().includes(q) ||
+                    (f.url || '').toLowerCase().includes(q) ||
+                    (f.folder || '').toLowerCase().includes(q) ||
+                    (f.tags || []).some(t => t.toLowerCase().includes(q.replace(/^#/, ''))))
+            );
+
+            // Sort
+            const sort = document.getElementById('favSort')?.value || 'folder';
+            if (sort === 'az') shown.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+            else if (sort === 'recent') shown.sort((a, b) => new Date(b.dateAdded || 0) - new Date(a.dateAdded || 0));
+            else if (sort === 'visited') shown.sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0));
+
+            if (shown.length === 0) {
+                container.innerHTML = '<i style="color:var(--text-dim)">No matches.</i>';
+                return;
+            }
+            if (counter) counter.textContent = `${shown.length} of ${favs.length} shown`;
+
             let html = '';
-            Object.keys(folders).sort().forEach(folder => {
-                html += `<h4 style="margin:12px 0 6px 0;color:var(--accent);font-size:13px;">${escapeHtml(folder)} (${folders[folder].length})</h4>`;
-                folders[folder].forEach(f => {
-                    html += `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
-                        `<div style="flex:1;min-width:0;"><b style="font-size:13px;">${escapeHtml(f.title)}</b><br><small style="color:var(--text-dim);word-break:break-all;">${escapeHtml(f.url)}</small></div>` +
-                        `<button class="btn" style="padding:4px 10px;" onclick="openFavorite('${escapeHtml(f.url).replace(/'/g, "\\'")}')">Open</button>` +
-                        `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="deleteFavorite('${escapeHtml(f.url).replace(/'/g, "\\'")}')">Delete</button>` +
-                        `</div>`;
+            if (sort === 'folder') {
+                const folders = {};
+                shown.forEach(f => { (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f); });
+                Object.keys(folders).sort().forEach(folder => {
+                    html += `<h4 style="margin:12px 0 6px 0;color:var(--accent);font-size:13px;">${escapeHtml(folder)} (${folders[folder].length})</h4>`;
+                    folders[folder].forEach(f => { html += favRow(f); });
                 });
-            });
+            } else {
+                shown.forEach(f => { html += favRow(f); });
+            }
             container.innerHTML = html;
         }
 
