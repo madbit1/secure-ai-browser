@@ -1536,6 +1536,9 @@
         function applyAppearance() {
             const theme = localStorage.getItem('browser-theme') || 'dark';
             document.documentElement.dataset.theme = theme;
+            if (window.browserAPI && window.browserAPI.setNativeTheme) {
+                window.browserAPI.setNativeTheme(theme);
+            }
             let colors = {};
             try { colors = JSON.parse(localStorage.getItem('browser-theme-colors') || '{}'); } catch (e) {}
             const root = document.documentElement.style;

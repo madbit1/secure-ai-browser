@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -782,6 +782,15 @@ ipcMain.handle('trust:add', (_e, host) => {
 ipcMain.handle('trust:remove', (_e, host) => {
   trustRemove(host);
   return [...trustedHosts].sort();
+});
+
+// Theme: nativeTheme.themeSource drives prefers-color-scheme, so sites
+// that support dark/light adapt when the user toggles the app theme.
+ipcMain.handle('theme:set', (_e, mode) => {
+  if (['light', 'dark', 'system'].includes(mode)) {
+    nativeTheme.themeSource = mode;
+  }
+  return nativeTheme.shouldUseDarkColors;
 });
 
 ipcMain.handle('plugins:list', () => {

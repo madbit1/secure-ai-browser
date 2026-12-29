@@ -56,6 +56,7 @@ const browserAPI = {
   trustList: () => ipcRenderer.invoke('trust:list'),
   trustAdd: (host) => ipcRenderer.invoke('trust:add', host),
   trustRemove: (host) => ipcRenderer.invoke('trust:remove', host),
+  setNativeTheme: (mode) => ipcRenderer.invoke('theme:set', mode),
   onTabsUpdated: (callback) => ipcRenderer.on('tabs-updated', (e, tabs) => callback(tabs)),
   onUrlChanged: (callback) => ipcRenderer.on('url-changed', (e, url) => callback(url)),
   onThreatAnalysis: (callback) => ipcRenderer.on('threat-analysis', (e, analysis) => callback(analysis)),

@@ -447,6 +447,10 @@
         function applyAppearance() {
             const theme = localStorage.getItem('browser-theme') || 'dark';
             document.documentElement.dataset.theme = theme;
+            // Also flip prefers-color-scheme so dark-aware sites follow
+            if (window.browserAPI && window.browserAPI.setNativeTheme) {
+                window.browserAPI.setNativeTheme(theme);
+            }
             let colors = {};
             try { colors = JSON.parse(localStorage.getItem('browser-theme-colors') || '{}'); } catch (e) {}
             const root = document.documentElement.style;
