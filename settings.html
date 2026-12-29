@@ -1113,8 +1113,13 @@
             try {
                 const p = new URL(/^https?:/i.test(u) ? u : 'https://' + u);
                 const host = p.hostname.toLowerCase().replace(/^www\./, '');
-                const path = p.pathname.replace(/\/+$/, '') || '/';
-                return host + path + p.search;
+                let path = p.pathname.replace(/\/+$/, '') || '/';
+                path = path.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '') || '/';
+                const TRACK = /^(utm_|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|si$|_hsenc|_hsmi|ref$|ref_src)/i;
+                const q = [...p.searchParams.entries()].filter(([k]) => !TRACK.test(k));
+                q.sort((a, b) => a[0].localeCompare(b[0]));
+                const qs = q.map(([k, v]) => k + '=' + v).join('&');
+                return host + path + (qs ? '?' + qs : '');
             } catch (e) { return String(u || '').toLowerCase().trim(); }
         }
 

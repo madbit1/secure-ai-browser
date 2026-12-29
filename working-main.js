@@ -491,7 +491,7 @@ function createTab(url = 'https://google.com', container = 'default') {
     if (t && favicons && favicons[0]) { t.favicon = favicons[0]; updateTabsList(); }
   });
   
-  view.webContents.on('did-navigate', (e, newUrl) => {
+  const onNavigate = (newUrl) => {
     const t = tabs.find(x => x.view === view);
     if (t) t.url = newUrl;
     if (t === tabs[activeTabIndex]) mainWindow.webContents.send('url-changed', newUrl);
@@ -499,7 +499,14 @@ function createTab(url = 'https://google.com', container = 'default') {
 
     // Real-time threat analysis
     scanWebsiteForThreats(newUrl, view.webContents);
-  });
+  };
+  view.webContents.on('did-navigate', (e, u) => onNavigate(u));
+  // In-page (SPA) navigations and redirect chains change the URL without
+  // firing did-navigate — without these the address bar and ★ star state
+  // go stale on sites like YouTube/GitHub. isMainFrame guards: iframe
+  // navigations must not rewrite the tab's URL.
+  view.webContents.on('did-navigate-in-page', (e, u, isMainFrame) => { if (isMainFrame) onNavigate(u); });
+  view.webContents.on('did-redirect-navigation', (e, u, isInPlace, isMainFrame) => { if (isMainFrame) onNavigate(u); });
 
   // .secx extensions run in the page's main world on dom-ready
   view.webContents.on('dom-ready', () => {
