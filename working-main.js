@@ -309,9 +309,25 @@ const fpSeed = crypto.randomBytes(16).toString('hex');
 // blocklist, HTTPS-Only and scanning all stay on.
 const compatPath = () => path.join(app.getPath('userData'), 'compat-hosts.json');
 let compatHosts = new Set();
-try { compatHosts = new Set(JSON.parse(fs.readFileSync(compatPath(), 'utf8'))); } catch (e) { /* none yet */ }
+let compatSeeded = false;
+try {
+  const raw = JSON.parse(fs.readFileSync(compatPath(), 'utf8'));
+  // Two shapes: legacy plain array, or {hosts, seeded} (v2)
+  compatHosts = new Set(Array.isArray(raw) ? raw : (raw.hosts || []));
+  compatSeeded = !Array.isArray(raw) && !!raw.seeded;
+} catch (e) { /* none yet */ }
 function saveCompatHosts() {
-  try { fs.writeFileSync(compatPath(), JSON.stringify([...compatHosts])); } catch (e) { /* best effort */ }
+  try {
+    fs.writeFileSync(compatPath(), JSON.stringify({ hosts: [...compatHosts], seeded: compatSeeded }));
+  } catch (e) { /* best effort */ }
+}
+if (!compatSeeded) {
+  // Google sign-in runs anti-embedded/anti-spoof checks that reject the
+  // fingerprint shield outright ("browser not supported"). Seed once so
+  // sign-in works out of the box — removing it later stays removed.
+  compatHosts.add('accounts.google.com');
+  compatSeeded = true;
+  saveCompatHosts();
 }
 function compatHas(hostname) {
   let h = String(hostname || '').toLowerCase().replace(/^www\./, '');
