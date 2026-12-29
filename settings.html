@@ -249,6 +249,13 @@
                         </div>
                         <input type="text" value="https://google.com" id="homepage">
                     </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Default Browser</div>
+                            <div class="setting-description">Opens Windows Settings — Windows requires you to pick the default yourself</div>
+                        </div>
+                        <button class="btn" onclick="openDefaultAppsSettings()">Set Default…</button>
+                    </div>
                 </div>
                 
                 <div class="setting-group">
@@ -470,10 +477,17 @@
                     <h3>⭐ Bookmarks Management</h3>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Import Bookmarks</div>
-                            <div class="setting-description">Import from other browsers</div>
+                            <div class="setting-label">Import from File</div>
+                            <div class="setting-description">Import an exported bookmarks .html / .json file</div>
                         </div>
-                        <button class="btn" onclick="importBookmarks()">Import</button>
+                        <button class="btn" onclick="importBookmarks()">Import File</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Import from Installed Browsers</div>
+                            <div class="setting-description">Read bookmarks directly from Chrome, Edge, Brave, Opera (Firefox not supported)</div>
+                        </div>
+                        <button class="btn" onclick="importFromBrowsers()">Import</button>
                     </div>
                     <div class="setting-item">
                         <div>
@@ -1276,6 +1290,38 @@
             showNotification(`Exported ${favorites.length} bookmarks`, 'success');
         }
         
+        async function importFromBrowsers() {
+            const api = window.browserAPI;
+            if (!api || !api.importBrowserBookmarks) {
+                uiAlert('Browser import unavailable');
+                return;
+            }
+            const result = await api.importBrowserBookmarks();
+            if (!result || !result.bookmarks || result.bookmarks.length === 0) {
+                uiAlert('No bookmarks found in Chrome, Edge, Brave or Opera.');
+                return;
+            }
+            const existing = new Set(favorites.map(f => f.url));
+            let imported = 0;
+            for (const b of result.bookmarks) {
+                if (!existing.has(b.url)) {
+                    existing.add(b.url);
+                    favorites.push({
+                        title: b.title, url: b.url, folder: b.folder || 'Imported',
+                        tags: [], dateAdded: new Date().toISOString(), visitCount: 0
+                    });
+                    imported++;
+                }
+            }
+            localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+            uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported} already existed).`);
+        }
+
+        function openDefaultAppsSettings() {
+            const api = window.browserAPI;
+            if (api && api.openDefaultApps) api.openDefaultApps();
+        }
+
         async function runAIScan() {
             try {
                 // Get current URL from main window (settings page context doesn't have direct access)

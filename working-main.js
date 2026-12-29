@@ -592,6 +592,57 @@ ipcMain.handle('chrome-overlay', (_e, on) => {
   }
 });
 
+// Import bookmarks directly from installed Chromium-family browsers
+// (Chrome, Edge, Brave, Opera) by reading their Bookmarks JSON files.
+// Firefox uses places.sqlite — not supported without a sqlite reader.
+ipcMain.handle('import-browser-bookmarks', () => {
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const browsers = [
+    { name: 'Chrome', dir: path.join(local, 'Google', 'Chrome', 'User Data') },
+    { name: 'Edge', dir: path.join(local, 'Microsoft', 'Edge', 'User Data') },
+    { name: 'Brave', dir: path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+    { name: 'Opera', dir: path.join(local, 'Opera Software', 'Opera Stable') }
+  ];
+  const found = [];
+  const bookmarks = [];
+
+  const walk = (node, folderPath) => {
+    if (!node || !Array.isArray(node.children)) return;
+    for (const child of node.children) {
+      if (child.type === 'url' && /^https?:\/\//i.test(child.url || '')) {
+        bookmarks.push({ title: child.name || child.url, url: child.url, folder: folderPath });
+      } else if (child.type === 'folder') {
+        walk(child, child.name ? `${folderPath}/${child.name}` : folderPath);
+      }
+    }
+  };
+
+  for (const b of browsers) {
+    try {
+      if (!fs.existsSync(b.dir)) continue;
+      // Chrome-family stores per-profile Bookmarks files (Default, Profile 1, ...)
+      const profileDirs = fs.readdirSync(b.dir)
+        .map(d => path.join(b.dir, d))
+        .filter(p => fs.existsSync(path.join(p, 'Bookmarks')));
+      for (const prof of profileDirs) {
+        const data = JSON.parse(fs.readFileSync(path.join(prof, 'Bookmarks'), 'utf8'));
+        for (const rootName of ['bookmark_bar', 'other', 'synced']) {
+          walk(data.roots && data.roots[rootName], b.name);
+        }
+        if (!found.includes(b.name)) found.push(b.name);
+      }
+    } catch (e) { /* unreadable profile — skip */ }
+  }
+  return { browsers: found, bookmarks };
+});
+
+// Windows default-app choice is user-controlled since 8.1 (registry hash
+// protection) — all we can do is open the Settings page for them.
+ipcMain.handle('open-default-apps', () => {
+  shell.openExternal('ms-settings:defaultapps');
+  return true;
+});
+
 ipcMain.handle('pin-tab', (e, index) => {
   if (index >= 0 && index < tabs.length) {
     tabs[index].pinned = !tabs[index].pinned;
