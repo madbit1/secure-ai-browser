@@ -614,7 +614,7 @@
         async function toggleAutoRotate(toggle) {
             const api = window.browserAPI;
             if (!api || !api.torSetAutoRotate) {
-                alert('Tor controls unavailable');
+                uiAlert('Tor controls unavailable');
                 return;
             }
             const enabling = !toggle.classList.contains('active');
@@ -678,7 +678,7 @@
             const api = window.browserAPI;
             const status = document.getElementById('torStatus');
             if (!api || !api.torNewIdentity) {
-                alert('Tor controls unavailable');
+                uiAlert('Tor controls unavailable');
                 return;
             }
             status.textContent = 'Requesting new circuit...';
@@ -700,11 +700,11 @@
             const api = window.browserAPI;
             const password = document.getElementById('masterPasswordInput').value;
             if (!password) {
-                alert('Please enter master password');
+                uiAlert('Please enter master password');
                 return;
             }
             if (!api || !api.vaultUnlock) {
-                alert('Vault unavailable');
+                uiAlert('Vault unavailable');
                 return;
             }
 
@@ -713,13 +713,13 @@
             // First run: no vault yet -> create it with this master password
             if (result && !result.ok && /not initialized/i.test(result.error || '')) {
                 if (password.length < 10) {
-                    alert('Choose a master password of at least 10 characters to create the vault');
+                    uiAlert('Choose a master password of at least 10 characters to create the vault');
                     return;
                 }
                 const email = document.getElementById('recoveryEmail').value.trim();
                 result = await api.vaultInit(password, email);
                 if (result && result.ok && result.secretKey) {
-                    alert('Vault created.\n\nYOUR RECOVERY KEY (save it somewhere safe — it cannot be shown again easily):\n\n' + result.secretKey);
+                    uiAlert('Vault created.\n\nYOUR RECOVERY KEY (save it somewhere safe — it cannot be shown again easily):\n\n' + result.secretKey);
                 }
             }
 
@@ -737,7 +737,7 @@
                 updateVaultStats();
                 showNotification('Vault unlocked successfully!', 'success');
             } else {
-                alert((result && result.error) || 'Invalid master password');
+                uiAlert((result && result.error) || 'Invalid master password');
             }
         }
 
@@ -802,7 +802,7 @@
         
         function showAddPasswordDialog() {
             if (!vaultUnlocked) {
-                alert('Please unlock vault first');
+                uiAlert('Please unlock vault first');
                 return;
             }
             
@@ -864,11 +864,11 @@
             const password = document.getElementById('pwPassword').value;
 
             if (!title || !username || !password) {
-                alert('Please fill in required fields');
+                uiAlert('Please fill in required fields');
                 return;
             }
             if (!api || !api.vaultAdd) {
-                alert('Vault unavailable');
+                uiAlert('Vault unavailable');
                 return;
             }
 
@@ -880,7 +880,7 @@
                 created: new Date().toISOString()
             });
             if (!result || !result.ok) {
-                alert('Failed to save: ' + ((result && result.error) || 'vault error'));
+                uiAlert('Failed to save: ' + ((result && result.error) || 'vault error'));
                 return;
             }
 
@@ -959,7 +959,7 @@
             const entry = storedPasswords.find(p => p.id === id);
             if (!entry || !api || !api.vaultDelete || !api.vaultAdd) return;
 
-            const newPassword = prompt(`New password for ${entry.title}:`, entry.password || '');
+            const newPassword = await uiPrompt(`New password for ${entry.title}:`, entry.password || '', true);
             if (newPassword === null || newPassword === '') return;
 
             await api.vaultDelete(id);
@@ -975,13 +975,13 @@
                 updateVaultStats();
                 showNotification('Password updated', 'success');
             } else {
-                alert('Update failed: ' + ((result && result.error) || 'vault error'));
+                uiAlert('Update failed: ' + ((result && result.error) || 'vault error'));
             }
         }
 
         async function deletePassword(id) {
             const api = window.browserAPI;
-            if (confirm('Are you sure you want to delete this password?')) {
+            if (await uiConfirm('Are you sure you want to delete this password?')) {
                 if (api && api.vaultDelete) await api.vaultDelete(id);
                 await loadPasswordList();
                 updateVaultStats();
@@ -992,28 +992,28 @@
         async function changeMasterPassword() {
             const api = window.browserAPI;
             if (!api || !api.vaultResetWithSecret) {
-                alert('Vault unavailable');
+                uiAlert('Vault unavailable');
                 return;
             }
-            const secretKey = prompt('Enter your recovery secret key:');
+            const secretKey = await uiPrompt('Enter your recovery secret key:', '', true);
             if (!secretKey) return;
-            const newPassword = prompt('Enter new master password (minimum 10 characters):');
+            const newPassword = await uiPrompt('Enter new master password (minimum 10 characters):', '', true);
             if (!newPassword) return;
             if (newPassword.length < 10) {
-                alert('Password must be at least 10 characters long');
+                uiAlert('Password must be at least 10 characters long');
                 return;
             }
             const result = await api.vaultResetWithSecret(secretKey, newPassword);
             if (result && result.ok) {
                 showNotification('Master password updated successfully!', 'success');
             } else {
-                alert((result && result.error) || 'Failed to update master password');
+                uiAlert((result && result.error) || 'Failed to update master password');
             }
         }
         
         function exportVault() {
             if (!vaultUnlocked) {
-                alert('Please unlock vault first');
+                uiAlert('Please unlock vault first');
                 return;
             }
             
@@ -1036,12 +1036,12 @@
         
         function importVault() {
             if (!vaultUnlocked) {
-                alert('Please unlock vault first');
+                uiAlert('Please unlock vault first');
                 return;
             }
             const api = window.browserAPI;
             if (!api || !api.vaultAdd) {
-                alert('Vault unavailable');
+                uiAlert('Vault unavailable');
                 return;
             }
             const input = document.createElement('input');
@@ -1068,10 +1068,10 @@
                                 updateVaultStats();
                                 showNotification('Vault imported successfully!', 'success');
                             } else {
-                                alert('Invalid vault file format');
+                                uiAlert('Invalid vault file format');
                             }
                         } catch (err) {
-                            alert('Error reading vault file');
+                            uiAlert('Error reading vault file');
                         }
                     };
                     reader.readAsText(file);
@@ -1120,7 +1120,56 @@
                 setTimeout(() => notification.remove(), 300);
             }, 3000);
         }
-        
+
+        // Real dialogs — Electron does not render alert()/prompt()/confirm()
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function showModal(title, bodyHtml, buttons) {
+            const overlay = document.createElement('div');
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;';
+            const box = document.createElement('div');
+            box.style.cssText = 'background:var(--surface,#161b22);color:var(--text,#e6edf3);border:1px solid var(--border,#30363d);border-radius:10px;padding:20px;min-width:380px;max-width:560px;max-height:70vh;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.5);';
+            box.innerHTML = `<h3 style="margin:0 0 12px 0;color:var(--accent,#58a6ff);">${escapeHtml(title)}</h3><div style="font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;">${bodyHtml}</div>`;
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px;';
+            (buttons || [{ label: 'OK', primary: true }]).forEach(b => {
+                const btn = document.createElement('button');
+                btn.textContent = b.label;
+                btn.style.cssText = `padding:8px 16px;border:none;border-radius:6px;cursor:pointer;background:${b.primary ? 'var(--accent,#58a6ff)' : 'var(--border,#30363d)'};color:${b.primary ? '#0d1117' : 'var(--text,#e6edf3)'};`;
+                btn.onclick = () => { overlay.remove(); if (b.onClick) b.onClick(); };
+                row.appendChild(btn);
+            });
+            box.appendChild(row);
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            return overlay;
+        }
+
+        function uiAlert(message) { showModal('Notice', escapeHtml(message)); }
+
+        function uiConfirm(message) {
+            return new Promise(resolve => {
+                showModal('Confirm', escapeHtml(message), [
+                    { label: 'Cancel', onClick: () => resolve(false) },
+                    { label: 'OK', primary: true, onClick: () => resolve(true) }
+                ]);
+            });
+        }
+
+        function uiPrompt(message, defaultValue = '', secret = false) {
+            return new Promise(resolve => {
+                const overlay = showModal(message, `<input id="__uiPromptInput" type="${secret ? 'password' : 'text'}" value="${escapeHtml(defaultValue)}" style="width:100%;padding:8px;border:1px solid var(--border,#30363d);border-radius:6px;background:var(--bg,#0d1117);color:var(--text,#e6edf3);box-sizing:border-box;">`, [
+                    { label: 'Cancel', onClick: () => resolve(null) },
+                    { label: 'OK', primary: true, onClick: () => resolve(document.getElementById('__uiPromptInput').value) }
+                ]);
+                const input = overlay.querySelector('#__uiPromptInput');
+                input.focus(); input.select();
+                input.onkeydown = e => { if (e.key === 'Enter') { overlay.remove(); resolve(input.value); } };
+            });
+        }
+
         function importBookmarks() {
             const input = document.createElement('input');
             input.type = 'file';
@@ -1174,7 +1223,7 @@
                             showNotification('No new bookmarks found in file', 'info');
                         }
                     } catch (err) {
-                        alert('Error reading bookmarks file');
+                        uiAlert('Error reading bookmarks file');
                     }
                 };
                 reader.readAsText(file);
@@ -1185,7 +1234,7 @@
         function exportBookmarks() {
             const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
             if (!favorites.length) {
-                alert('No bookmarks to export');
+                uiAlert('No bookmarks to export');
                 return;
             }
             const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

@@ -21,6 +21,7 @@ const browserAPI = {
   torDisable: () => ipcRenderer.invoke('tor-disable'),
   torStatus: () => ipcRenderer.invoke('tor-status'),
   torVerify: () => ipcRenderer.invoke('tor-verify'),
+  torVerifyDeep: () => ipcRenderer.invoke('tor-verify-deep'),
   torNewIdentity: () => ipcRenderer.invoke('tor-new-identity'),
   torSetAutoRotate: (enabled, intervalSec) =>
     ipcRenderer.invoke('tor-auto-rotate', { enabled, intervalSec }),

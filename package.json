@@ -5,7 +5,7 @@
   "main": "working-main.js",
   "scripts": {
     "start": "concurrently \"npm:backend:start\" \"npm:electron:start\"",
-    "electron:start": "wait-on tcp:5005 && electron .",
+    "electron:start": "set \"ELECTRON_RUN_AS_NODE=\" && wait-on tcp:5005 && electron .",
     "dev": "npm run start",
     "backend:setup:win": "powershell -ExecutionPolicy Bypass -File scripts/setup_backend.ps1",
     "backend:setup:unix": "bash scripts/setup_backend.sh",

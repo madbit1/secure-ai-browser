@@ -276,7 +276,18 @@ ipcMain.handle('scan-website', async (e, url) => {
   if (!threatDetector) return { error: 'Threat detector not initialized' };
   
   try {
-    const analysis = await threatDetector.analyzeWebsite(url);
+    // Fetch the page so content/script checks have real data to analyze
+    let content = '';
+    let scripts = [];
+    try {
+      const res = await session.defaultSession.fetch(url, { headers: { 'Accept': 'text/html' } });
+      const html = await res.text();
+      content = html.slice(0, 200000);
+      scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(m => m[1]);
+    } catch (fetchErr) {
+      // URL may be internal (secure://) — still run domain-level checks
+    }
+    const analysis = await threatDetector.analyzeWebsite(url, content, scripts);
 
     // Update UI with threat status
     mainWindow.webContents.send('threat-analysis', analysis);
@@ -469,6 +480,30 @@ ipcMain.handle('tor-disable', async () => {
 });
 ipcMain.handle('tor-status', async () => await getTorStatus());
 ipcMain.handle('tor-verify', async () => await verifyTor());
+ipcMain.handle('tor-verify-deep', async () => {
+  // Prove the proxy works: fetch our real IP through a separate unproxied
+  // session and compare it to what the world sees through the Tor session.
+  const out = { torEnabled, killSwitchActive };
+  try {
+    const direct = session.fromPartition('direct-probe');
+    const res = await direct.fetch('https://api.ipify.org?format=json');
+    out.realIp = (await res.json()).ip || null;
+  } catch (err) {
+    out.realIp = null;
+    out.realIpError = err.message;
+  }
+  const verify = await verifyTor();
+  out.tor = verify;
+  if (verify.isTor && verify.ip) lastExitIp = verify.ip;
+  try {
+    const res = await session.defaultSession.fetch('https://ip-api.com/json/?fields=query,country,isp');
+    const geo = await res.json();
+    out.exitGeo = { ip: geo.query, country: geo.country, isp: geo.isp };
+  } catch (err) {
+    out.exitGeo = null;
+  }
+  return out;
+});
 ipcMain.handle('tor-new-identity', async () => {
   if (!torEnabled) return { success: false, error: 'Tor is not enabled' };
   const r = await rotateIdentity();
