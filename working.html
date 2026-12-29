@@ -82,6 +82,11 @@
             cursor: pointer;
             font-size: 14px;
             line-height: 1.2;
+            height: 31px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
             transition: background 0.15s, border-color 0.15s;
         }
 
@@ -354,7 +359,6 @@
         <input id="urlInput" type="text" placeholder="Search or enter address" onkeypress="handleEnter(event)">
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
         <button data-tb="go" onclick="navigate()" title="Navigate to address">Go</button>
-        <button data-tb="bookmark" onclick="addBookmarkSimple()" title="Bookmark this page">📚 Bookmark</button>
         <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+ Tab</button>
         <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
@@ -425,14 +429,6 @@
             if (url) {
                 const fullUrl = url.startsWith('http') ? url : 'https://' + url;
                 window.browserAPI.navigate(fullUrl);
-            }
-        }
-        
-        function addBookmarkSimple() {
-            if (document.getElementById('urlInput').value) {
-                showAddToFavoritesDialog();
-            } else {
-                uiAlert('Navigate to a page first, then bookmark it.');
             }
         }
         
@@ -695,7 +691,7 @@
         // Toolbar customization — which buttons are visible (Settings → Toolbar)
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
-            go: true, bookmark: true, newtab: true, tortoggle: true,
+            go: true, newtab: true, tortoggle: true,
             scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true, help: true
         };
         // Chrome height is pushed to the main process so the BrowserView is
