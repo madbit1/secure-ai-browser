@@ -1,0 +1,77 @@
+# Build the Windows installer and sign it with SignPath (free for OSS).
+#
+# Prerequisites — all done on YOUR accounts, none can be done in-repo:
+#   1. This repo must be PUBLIC on GitHub (SignPath OSS requirement).
+#   2. MIT LICENSE is already in the repo root (SignPath requires an
+#      OSI-approved license).
+#   3. Apply at https://signpath.io — free OSS subscription, they review
+#      the project (usually a few days).
+#   4. In SignPath: create a Project + "release-signing" policy, then add
+#      these repo secrets (Settings → Secrets → Actions):
+#        SIGNPATH_API_TOKEN            — API token from SignPath
+#        SIGNPATH_ORGANIZATION_ID      — your org UUID
+#        SIGNPATH_PROJECT_SLUG         — project slug
+#        SIGNPATH_SIGNING_POLICY_SLUG  — e.g. "release-signing"
+#
+# Then: push a tag (git tag v0.1.0 && git push --tags) or run manually
+# from the Actions tab. The signed installer lands as a workflow artifact.
+#
+# Caveat: this builds on a GitHub runner, so backend/.venv won't exist.
+# The installer's setup script must provision Python deps on the user's
+# machine — the same way a local build before the backend venv existed
+# would behave. Verify an installed copy launches the backend before
+# publishing a release.
+
+name: Sign installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-sign:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: npm ci
+
+      - name: Build installer (unsigned)
+        run: npm run dist
+        shell: pwsh
+
+      - id: upload
+        name: Upload unsigned installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: dist/*.exe
+          retention-days: 7
+
+      - name: Sign with SignPath
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed/
+
+      - name: Upload signed installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-installer
+          path: dist-signed/**

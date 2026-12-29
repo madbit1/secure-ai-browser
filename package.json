@@ -2,6 +2,8 @@
   "name": "secure-ai-browser",
   "version": "0.1.0",
   "description": "A sophisticated AI-powered secure browser with Tor integration, anti-tracking, encrypted vault, and adaptive protection.",
+  "license": "MIT",
+  "author": "Secure AI Browser contributors",
   "main": "working-main.js",
   "scripts": {
     "start": "concurrently \"npm:backend:start\" \"npm:electron:start\"",
