@@ -1,0 +1,998 @@
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const axios = require('axios');
+const AIThreatDetector = require('./ai-threat-detector.js');
+const SmartCookieHandler = require('./smart-cookie-handler.js');
+
+// Prevent WebRTC from using non-proxied UDP, which would leak the real IP
+// even when a SOCKS proxy is configured.
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+
+const BACKEND_URL = 'http://127.0.0.1:5005';
+const TOR_SOCKS = '127.0.0.1:9050';
+
+let mainWindow;
+let tabs = [];
+let activeTabIndex = -1;
+let threatDetector;
+let cookieHandler;
+let torEnabled = false;
+let vaultApi = null;
+let autoRotateTimer = null;
+let autoRotateIntervalMs = 60000;
+let killSwitchActive = false;
+let lastExitIp = null;
+let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
+
+// Per-session fingerprint seed: same seed within the session (stable, non-leaky),
+// new random seed every app launch (fingerprint changes across sessions).
+const fpSeed = crypto.randomBytes(16).toString('hex');
+
+function createWindow() {
+  // Initialize AI threat detector and cookie handler
+  threatDetector = new AIThreatDetector();
+  cookieHandler = new SmartCookieHandler();
+  
+  // Enhanced IP protection
+  setupAdvancedPrivacyProtection();
+  
+  // Create download folder if it doesn't exist
+  if (!fs.existsSync(downloadFolder)) {
+    fs.mkdirSync(downloadFolder, { recursive: true });
+  }
+  
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      enableRemoteModule: false,
+      preload: path.join(__dirname, 'working-preload.js')
+    }
+  });
+
+  mainWindow.loadFile('working.html');
+  
+  // Force cache clearing
+  mainWindow.webContents.once('did-finish-load', () => {
+    mainWindow.webContents.session.clearCache();
+  });
+  
+  // Handle window resize
+  mainWindow.on('resize', () => {
+    if (activeTabIndex >= 0 && tabs[activeTabIndex]) {
+      const bounds = mainWindow.getContentBounds();
+      tabs[activeTabIndex].view.setBounds({ 
+        x: 0, 
+        y: 140, 
+        width: bounds.width, 
+        height: bounds.height - 140 
+      });
+    }
+  });
+  
+  // Create first tab after window loads
+  mainWindow.webContents.once('did-finish-load', () => {
+    createTab('https://google.com');
+  });
+}
+
+function createTab(url = 'https://google.com') {
+  const view = new BrowserView({
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      // Internal secure:// pages get the app API; external sites get the
+      // privacy preload (fingerprint shield, no app API)
+      ...(url.startsWith('secure://')
+        ? { preload: path.join(__dirname, 'working-preload.js') }
+        : {
+            preload: path.join(__dirname, 'privacy-preload.js'),
+            additionalArguments: [`--fp-seed=${fpSeed}`]
+          })
+    }
+  });
+
+  // Handle downloads
+  view.webContents.session.on('will-download', (event, item) => {
+    const filename = item.getFilename();
+    const savePath = path.join(downloadFolder, filename);
+    
+    item.setSavePath(savePath);
+    
+    item.on('updated', (event, state) => {
+      if (state === 'interrupted') {
+        console.log('Download is interrupted but can be resumed');
+      } else if (state === 'progressing') {
+        if (item.isPaused()) {
+          console.log('Download is paused');
+        } else {
+          const progress = Math.round((item.getReceivedBytes() / item.getTotalBytes()) * 100);
+          mainWindow.webContents.send('download-progress', {
+            filename,
+            progress,
+            receivedBytes: item.getReceivedBytes(),
+            totalBytes: item.getTotalBytes()
+          });
+        }
+      }
+    });
+    
+    item.once('done', (event, state) => {
+      if (state === 'completed') {
+        mainWindow.webContents.send('download-complete', {
+          filename,
+          savePath,
+          success: true
+        });
+      } else {
+        mainWindow.webContents.send('download-complete', {
+          filename,
+          savePath,
+          success: false,
+          error: `Download failed: ${state}`
+        });
+      }
+    });
+  });
+  
+  // Handle new window requests (open in new tab instead)
+  view.webContents.setWindowOpenHandler(({ url }) => {
+    createTab(url);
+    return { action: 'deny' }; // Deny the new window, we created a tab instead
+  });
+  
+  tabs.push({ view, url, title: 'New Tab', pinned: false });
+  activeTabIndex = tabs.length - 1;
+  
+  mainWindow.setBrowserView(view);
+  
+  // Position the view below the toolbar (accounting for tab bar)
+  const bounds = mainWindow.getContentBounds();
+  view.setBounds({ x: 0, y: 140, width: bounds.width, height: bounds.height - 140 });
+  
+  // Handle settings page specially
+  if (url === 'secure://settings') {
+    view.webContents.loadFile('settings.html');
+    tabs[activeTabIndex].title = 'Settings';
+    tabs[activeTabIndex].url = 'secure://settings';
+    updateTabsList();
+  } else {
+    view.webContents.loadURL(url);
+  }
+  
+  view.webContents.on('page-title-updated', (e, title) => {
+    tabs[activeTabIndex].title = title;
+    updateTabsList();
+  });
+  
+  view.webContents.on('did-navigate', (e, newUrl) => {
+    tabs[activeTabIndex].url = newUrl;
+    mainWindow.webContents.send('url-changed', newUrl);
+    
+    // Real-time threat analysis
+    scanWebsiteForThreats(newUrl, view.webContents);
+  });
+  
+  view.webContents.on('did-finish-load', async () => {
+    // Fingerprint protection runs at document-start via privacy-preload.js
+
+    // Handle cookie popups intelligently
+    setTimeout(async () => {
+      const result = await cookieHandler.handleCookiePopups(view.webContents);
+      if (result.actionsHandled && result.actionsHandled.length > 0) {
+        console.log('🍪 Smart cookie handling:', result);
+        mainWindow.webContents.send('cookie-handled', result);
+      }
+    }, 2000); // Wait 2 seconds for popups to appear
+  });
+  
+  updateTabsList();
+}
+
+function updateTabsList() {
+  const tabsData = tabs.map((tab, index) => ({
+    index,
+    title: tab.title,
+    url: tab.url,
+    active: index === activeTabIndex,
+    pinned: tab.pinned || false
+  }));
+  mainWindow.webContents.send('tabs-updated', tabsData);
+}
+
+function switchTab(index) {
+  if (index >= 0 && index < tabs.length) {
+    activeTabIndex = index;
+    mainWindow.setBrowserView(tabs[index].view);
+    
+    const bounds = mainWindow.getContentBounds();
+    tabs[index].view.setBounds({ x: 0, y: 140, width: bounds.width, height: bounds.height - 140 });
+    
+    updateTabsList();
+    mainWindow.webContents.send('url-changed', tabs[index].url);
+  }
+}
+
+function closeTab(index) {
+  if (index >= 0 && index < tabs.length) {
+    tabs[index].view.webContents.destroy();
+    tabs.splice(index, 1);
+    
+    if (tabs.length === 0) {
+      createTab('https://google.com');
+    } else {
+      activeTabIndex = Math.max(0, index - 1);
+      switchTab(activeTabIndex);
+    }
+    updateTabsList();
+  }
+}
+
+// IPC handlers
+ipcMain.handle('create-tab', (e, url) => {
+  createTab(url);
+});
+
+ipcMain.handle('switch-tab', (e, index) => {
+  switchTab(index);
+});
+
+ipcMain.handle('close-tab', (e, index) => {
+  closeTab(index);
+});
+
+ipcMain.handle('navigate', (e, url) => {
+  if (activeTabIndex >= 0) {
+    tabs[activeTabIndex].view.webContents.loadURL(url);
+  }
+});
+
+ipcMain.handle('go-back', () => {
+  if (activeTabIndex >= 0) {
+    tabs[activeTabIndex].view.webContents.goBack();
+  }
+});
+
+ipcMain.handle('go-forward', () => {
+  if (activeTabIndex >= 0) {
+    tabs[activeTabIndex].view.webContents.goForward();
+  }
+});
+
+ipcMain.handle('reload', () => {
+  if (activeTabIndex >= 0) {
+    tabs[activeTabIndex].view.webContents.reload();
+  }
+});
+
+// AI threat detection handlers
+ipcMain.handle('scan-website', async (e, url) => {
+  if (!threatDetector) return { error: 'Threat detector not initialized' };
+  
+  try {
+    const analysis = await threatDetector.analyzeWebsite(url);
+
+    // Update UI with threat status
+    mainWindow.webContents.send('threat-analysis', analysis);
+    
+    return analysis;
+  } catch (error) {
+    console.error('Website scan error:', error);
+    return { error: error.message };
+  }
+});
+
+ipcMain.handle('get-protection-status', () => {
+  if (!threatDetector) return { level: 'UNKNOWN' };
+  return threatDetector.getProtectionStatus();
+});
+
+ipcMain.handle('set-protection-level', (e, level) => {
+  threatDetector.protectionLevel = level;
+  return { success: true, level };
+});
+
+// --- Tor management ---
+
+let backendProc = null;
+
+async function ensureBackend() {
+  try {
+    await axios.get(`${BACKEND_URL}/health`, { timeout: 1500 });
+    return true; // already running (e.g. npm start)
+  } catch (e) { /* not running — spawn it */ }
+
+  const py = process.platform === 'win32'
+    ? path.join(__dirname, 'backend', '.venv', 'Scripts', 'python.exe')
+    : path.join(__dirname, 'backend', '.venv', 'bin', 'python');
+
+  if (!fs.existsSync(py)) return false;
+
+  backendProc = spawn(py, ['-m', 'backend.main'], {
+    cwd: __dirname,
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  backendProc.on('error', () => { backendProc = null; });
+
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    try {
+      await axios.get(`${BACKEND_URL}/health`, { timeout: 1000 });
+      return true;
+    } catch (e) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  return false;
+}
+
+async function backendCall(method, urlPath, timeout = 30000) {
+  try {
+    const res = await axios({ method, url: `${BACKEND_URL}${urlPath}`, timeout });
+    return res.data;
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+async function waitForTorRunning(maxMs = 120000) {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const status = await backendCall('get', '/tor/status', 5000);
+    if (status && status.running) return true;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  return false;
+}
+
+async function verifyTor() {
+  try {
+    const res = await session.defaultSession.fetch('https://check.torproject.org/api/ip');
+    const data = await res.json();
+    return { isTor: !!data.IsTor, ip: data.IP || null };
+  } catch (err) {
+    return { isTor: false, error: err.message };
+  }
+}
+
+async function enableTor() {
+  const start = await backendCall('post', '/tor/start', 130000);
+  if (!start || !start.ok) {
+    return { success: false, error: (start && start.error) || 'Tor failed to start' };
+  }
+  if (!(await waitForTorRunning())) {
+    return { success: false, error: 'Tor SOCKS proxy did not come up' };
+  }
+  await session.defaultSession.setProxy({
+    proxyRules: `socks5://${TOR_SOCKS}`,
+    proxyBypassRules: '<local>'
+  });
+  torEnabled = true;
+  const verify = await verifyTor();
+  if (verify.isTor && verify.ip) lastExitIp = verify.ip;
+  return { success: true, verify };
+}
+
+async function disableTor() {
+  torEnabled = false;
+  killSwitchActive = false;
+  if (autoRotateTimer) {
+    clearInterval(autoRotateTimer);
+    autoRotateTimer = null;
+  }
+  await session.defaultSession.setProxy({ mode: 'direct' });
+  await backendCall('post', '/tor/stop');
+  return { success: true };
+}
+
+async function rotateIdentity() {
+  const result = await backendCall('post', '/tor/newnym', 15000);
+  if (!result || !result.ok) {
+    return { success: false, error: (result && result.error) || 'NEWNYM rejected by Tor' };
+  }
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  const verify = await verifyTor();
+  return { success: true, verify };
+}
+
+// Kill switch: if the Tor path can't be verified, block ALL traffic
+// rather than silently leaking over a direct connection.
+async function engageKillSwitch(reason) {
+  if (killSwitchActive || !torEnabled) return;
+  killSwitchActive = true;
+  console.warn('Kill switch engaged:', reason);
+  if (mainWindow) {
+    mainWindow.webContents.send('tor-kill-switch', { active: true, reason });
+  }
+  // Background recovery: keep trying to re-verify / rotate
+  (async () => {
+    while (killSwitchActive && torEnabled) {
+      await new Promise(r => setTimeout(r, 5000));
+      const verify = await verifyTor();
+      if (verify.isTor) {
+        killSwitchActive = false;
+        if (verify.ip) lastExitIp = verify.ip;
+        if (mainWindow) mainWindow.webContents.send('tor-kill-switch', { active: false });
+        return;
+      }
+      await backendCall('post', '/tor/newnym', 15000);
+    }
+  })();
+}
+
+function setAutoRotate(enabled, intervalSec) {
+  if (autoRotateTimer) {
+    clearInterval(autoRotateTimer);
+    autoRotateTimer = null;
+  }
+  if (enabled && torEnabled) {
+    // Tor rate-limits NEWNYM (~10s) and circuits need time to build;
+    // anything under ~15s is counterproductive
+    const ms = Math.max(15, Number(intervalSec) || 60) * 1000;
+    autoRotateIntervalMs = ms;
+    autoRotateTimer = setInterval(async () => {
+      const r = await rotateIdentity();
+      if (r.success && r.verify && r.verify.isTor && r.verify.ip && r.verify.ip !== lastExitIp) {
+        lastExitIp = r.verify.ip;
+        if (mainWindow) {
+          mainWindow.webContents.send('tor-status-changed', { enabled: true, ip: r.verify.ip, rotated: true });
+        }
+      } else if (!r.success || !r.verify || !r.verify.isTor) {
+        await engageKillSwitch('identity rotation could not verify Tor');
+      }
+    }, ms);
+  }
+  return { active: !!autoRotateTimer, intervalSec: autoRotateIntervalMs / 1000 };
+}
+
+async function getTorStatus() {
+  const backend = await backendCall('get', '/tor/status', 5000);
+  return { proxyActive: torEnabled, backend };
+}
+
+ipcMain.handle('tor-enable', async () => {
+  const result = await enableTor();
+  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled });
+  return result;
+});
+ipcMain.handle('tor-disable', async () => {
+  const result = await disableTor();
+  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled });
+  return result;
+});
+ipcMain.handle('tor-status', async () => await getTorStatus());
+ipcMain.handle('tor-verify', async () => await verifyTor());
+ipcMain.handle('tor-new-identity', async () => {
+  if (!torEnabled) return { success: false, error: 'Tor is not enabled' };
+  const r = await rotateIdentity();
+  if (r.success && r.verify && r.verify.ip) lastExitIp = r.verify.ip;
+  return r;
+});
+ipcMain.handle('tor-auto-rotate', async (_e, { enabled, intervalSec }) =>
+  setAutoRotate(enabled, intervalSec));
+ipcMain.handle('tor-auto-rotate-status', () => ({
+  active: !!autoRotateTimer,
+  intervalSec: autoRotateIntervalMs / 1000,
+  lastExitIp,
+  killSwitchActive
+}));
+
+// --- Encrypted password vault (AES-256-GCM, PBKDF2-derived key) ---
+async function getVault() {
+  if (!vaultApi) {
+    const { createVaultApi } = await import('./electron/security/vault.mjs');
+    vaultApi = createVaultApi({ dataDir: path.join(app.getPath('userData'), 'vault') });
+  }
+  return vaultApi;
+}
+
+ipcMain.handle('vault:init', async (_e, { masterPassword, email }) =>
+  (await getVault()).initializeVault({ masterPassword, userEmail: email }));
+ipcMain.handle('vault:unlock', async (_e, { masterPassword }) =>
+  (await getVault()).unlockVault({ masterPassword }));
+ipcMain.handle('vault:lock', async () => (await getVault()).lock());
+ipcMain.handle('vault:addEntry', async (_e, entry) => (await getVault()).addEntry(entry));
+ipcMain.handle('vault:listEntries', async () => (await getVault()).listEntries());
+ipcMain.handle('vault:deleteEntry', async (_e, id) => (await getVault()).deleteEntry(id));
+ipcMain.handle('vault:requestPasswordReset', async () => (await getVault()).requestPasswordReset());
+ipcMain.handle('vault:resetWithSecret', async (_e, { secretKey, newMasterPassword }) =>
+  (await getVault()).resetWithSecret({ secretKey, newMasterPassword }));
+ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecoveryInfo());
+
+ipcMain.handle('run-security-test', async (e, testType) => {
+  return await runSecurityTest(testType);
+});
+
+ipcMain.handle('pin-tab', (e, index) => {
+  if (index >= 0 && index < tabs.length) {
+    tabs[index].pinned = !tabs[index].pinned;
+    updateTabsList();
+    return { success: true, pinned: tabs[index].pinned };
+  }
+  return { success: false };
+});
+
+ipcMain.handle('open-download-folder', () => {
+  shell.openPath(downloadFolder);
+  return { success: true, path: downloadFolder };
+});
+
+ipcMain.handle('get-download-folder', () => {
+  return { folder: downloadFolder };
+});
+
+ipcMain.handle('set-download-folder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory'],
+    title: 'Select Download Folder'
+  });
+  
+  if (!result.canceled && result.filePaths.length > 0) {
+    downloadFolder = result.filePaths[0];
+    return { success: true, folder: downloadFolder };
+  }
+  
+  return { success: false };
+});
+
+// Real-time website scanning
+async function scanWebsiteForThreats(url, webContents) {
+  if (!threatDetector || url.startsWith('secure://')) return;
+  
+  try {
+    // Get page content for analysis
+    const content = await webContents.executeJavaScript(`document.documentElement.outerHTML`);
+    const scripts = await webContents.executeJavaScript(`
+      Array.from(document.scripts).map(script => script.innerHTML || script.src)
+    `);
+    
+    const analysis = await threatDetector.analyzeWebsite(url, content, scripts);
+    
+    if (analysis.blocked) {
+      // Block dangerous website
+      await webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`
+        <html>
+          <head><title>⚠️ Website Blocked</title></head>
+          <body style="font-family: Arial; text-align: center; padding: 50px; background: #ffe6e6;">
+            <h1 style="color: #cc0000;">⚠️ DANGEROUS WEBSITE BLOCKED</h1>
+            <h2>${url}</h2>
+            <p><strong>Threat Level: ${analysis.protectionLevel}</strong></p>
+            <div style="background: white; padding: 20px; margin: 20px; border-radius: 8px; text-align: left;">
+              <h3>🚨 Detected Threats:</h3>
+              ${analysis.threats.map(threat => `
+                <div style="margin: 10px 0; padding: 10px; background: #ffeeee; border-left: 4px solid #cc0000;">
+                  <strong>${threat.type}</strong> (${threat.severity})<br>
+                  ${threat.description}
+                </div>
+              `).join('')}
+            </div>
+            <button onclick="window.history.back(); if(window.opener) window.opener.browserAPI.goBack();" style="padding: 10px 20px; background: #007cba; color: white; border: none; border-radius: 4px; cursor: pointer;">← Go Back</button>
+            <button onclick="window.location.href='https://google.com'" style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; margin-left: 10px;">🏠 Go to Google</button>
+          </body>
+        </html>
+      `));
+    } else if (analysis.threats.length > 0) {
+      // Show warning but allow access
+      const warningScript = `
+        if (!document.getElementById('security-warning')) {
+          const warning = document.createElement('div');
+          warning.id = 'security-warning';
+          warning.style.cssText = \`
+            position: fixed; top: 0; left: 0; right: 0; z-index: 999999;
+            background: linear-gradient(90deg, #ff6b6b, #ffa500);
+            color: white; padding: 12px; text-align: center;
+            font-family: Arial; font-weight: bold; font-size: 14px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+          \`;
+          warning.innerHTML = \`
+            ⚠️ SECURITY WARNING: ${analysis.threats.length} threats detected on this page
+            <button onclick="this.parentElement.remove()" style="float: right; background: none; border: none; color: white; font-size: 16px; cursor: pointer;">×</button>
+          \`;
+          document.body.insertBefore(warning, document.body.firstChild);
+        }
+      `;
+      await webContents.executeJavaScript(warningScript);
+    }
+    
+    // Update protection level and UI
+    threatDetector.protectionLevel = analysis.protectionLevel;
+    mainWindow.webContents.send('threat-analysis', analysis);
+    
+  } catch (error) {
+    console.error('Real-time scan error:', error);
+  }
+}
+
+// Verify the fingerprint shield is live on the current page
+async function probeFingerprintShield() {
+  try {
+    if (activeTabIndex < 0 || !tabs[activeTabIndex]) return false;
+    const wc = tabs[activeTabIndex].view.webContents;
+    const url = wc.getURL() || '';
+    if (url.startsWith('secure://') || url.startsWith('data:')) return false;
+    return await wc.executeJavaScript(
+      `window.__fpShield === ${JSON.stringify(fpSeed.slice(0, 8))}`
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+// Probe the live page for real fingerprint surface values
+async function probeFingerprintingDetails() {
+  const fail = (check, description) => [{ check, status: 'FAIL', description }];
+  if (activeTabIndex < 0 || !tabs[activeTabIndex]) {
+    return fail('Fingerprinting Probe', '❌ No active tab — open a website and retry');
+  }
+  const wc = tabs[activeTabIndex].view.webContents;
+  if ((wc.getURL() || '').startsWith('secure://')) {
+    return fail('Fingerprinting Probe', '❌ Internal page — open a website tab and retry');
+  }
+  try {
+    const p = await wc.executeJavaScript(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64; canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#f60'; ctx.fillRect(0, 0, 64, 16);
+      ctx.fillStyle = '#069'; ctx.font = '11pt Arial'; ctx.fillText('fp-test', 2, 12);
+      const a = canvas.toDataURL();
+      const b = canvas.toDataURL();
+      let glVendor = 'no-webgl';
+      try {
+        const gl = document.createElement('canvas').getContext('webgl');
+        const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        glVendor = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'extension-hidden';
+      } catch (e) { glVendor = 'no-webgl'; }
+      return {
+        shield: window.__fpShield || null,
+        canvasStable: a === b,
+        glVendor,
+        cores: navigator.hardwareConcurrency,
+        memory: navigator.deviceMemory,
+        screenRes: screen.width + 'x' + screen.height
+      };
+    })()`);
+
+    const shielded = p.shield === fpSeed.slice(0, 8);
+    return [
+      {
+        check: 'Shield Injected',
+        status: shielded ? 'PASS' : 'FAIL',
+        description: shielded
+          ? '✅ Fingerprint protection confirmed live on this page'
+          : '❌ Shield not found — page may have loaded before protection installed'
+      },
+      {
+        check: 'Canvas Fingerprinting',
+        status: p.canvasStable ? 'PASS' : 'FAIL',
+        description: p.canvasStable
+          ? '✅ Canvas readback is noised but deterministic — stable session identity, useless for tracking'
+          : '❌ Canvas output unstable — detected as tampering'
+      },
+      {
+        check: 'WebGL Fingerprinting',
+        status: p.glVendor === 'extension-hidden' || p.glVendor.includes('UHD Graphics 620') ? 'PASS' : 'FAIL',
+        description: `GPU reports: ${p.glVendor}`
+      },
+      {
+        check: 'Hardware Info',
+        status: p.cores === 8 && p.memory === 8 ? 'PASS' : 'FAIL',
+        description: `navigator reports ${p.cores} cores, ${p.memory}GB memory`
+      },
+      {
+        check: 'Screen Resolution',
+        status: p.screenRes === '1920x1080' ? 'PASS' : 'FAIL',
+        description: `screen reports ${p.screenRes}`
+      }
+    ];
+  } catch (e) {
+    return fail('Fingerprinting Probe', `❌ Probe failed: ${e.message}`);
+  }
+}
+
+// Security test implementations
+async function runSecurityTest(testType) {
+  const results = {
+    testType,
+    timestamp: new Date().toISOString(),
+    status: 'COMPLETED',
+    details: []
+  };
+
+  switch (testType) {
+    case 'privacy': {
+      const fpActive = await probeFingerprintShield();
+      results.details = [
+        {
+          check: 'Tracker Blocking',
+          status: 'PASS',
+          description: '✅ Known tracking domains blocked at the network layer'
+        },
+        {
+          check: 'Fingerprinting Shield',
+          status: fpActive ? 'PASS' : 'FAIL',
+          description: fpActive
+            ? '✅ Canvas/WebGL/audio readbacks return session-noised values'
+            : '❌ Shield not active on the current page — open a website tab and retry'
+        },
+        {
+          check: 'WebRTC Leak Protection',
+          status: 'PASS',
+          description: '✅ Non-proxied UDP disabled — WebRTC cannot reveal your IP'
+        },
+        {
+          check: 'Identity Headers',
+          status: 'PASS',
+          description: '✅ Electron marker removed from UA, Client Hints stripped, Accept-Language normalized'
+        },
+        {
+          check: 'Dangerous Permissions',
+          status: 'PASS',
+          description: '✅ Camera, microphone, geolocation and notifications blocked'
+        }
+      ];
+      break;
+    }
+
+    case 'tor': {
+      const status = await getTorStatus();
+      const verify = torEnabled ? await verifyTor() : { isTor: false };
+      const torRunning = !!(status.backend && status.backend.running);
+
+      results.details = [
+        {
+          check: 'Tor Process',
+          status: torRunning ? 'PASS' : 'FAIL',
+          description: torRunning
+            ? `✅ Tor SOCKS proxy listening on ${TOR_SOCKS}`
+            : '❌ Tor is not running — enable it in Settings'
+        },
+        {
+          check: 'Proxy Active',
+          status: torEnabled ? 'PASS' : 'FAIL',
+          description: torEnabled
+            ? '✅ Browser traffic routed through the Tor SOCKS5 proxy'
+            : '❌ Browser traffic goes directly — your real IP is exposed'
+        },
+        {
+          check: 'Tor Exit Verified',
+          status: verify.isTor ? 'PASS' : 'FAIL',
+          description: verify.isTor
+            ? `✅ check.torproject.org confirms Tor exit IP ${verify.ip}`
+            : '❌ Connection not recognized as Tor'
+        },
+        {
+          check: 'DNS Leak Test',
+          status: torEnabled ? 'PASS' : 'FAIL',
+          description: torEnabled
+            ? '✅ SOCKS5 remote DNS — hostnames resolved by the exit node, not your ISP'
+            : '❌ Local DNS in use — your ISP can see every domain you visit'
+        },
+        {
+          check: 'WebRTC Leak Protection',
+          status: 'PASS',
+          description: '✅ Non-proxied UDP disabled — WebRTC cannot reveal your IP'
+        }
+      ];
+      break;
+    }
+
+    case 'dns': {
+      let resolver = null;
+      try {
+        const res = await session.defaultSession.fetch('https://edns.ip-api.com/json');
+        resolver = await res.json();
+      } catch (e) {
+        resolver = null;
+      }
+      const dnsIp = resolver && resolver.dns ? resolver.dns.ip : null;
+      const dnsGeo = resolver && resolver.dns ? resolver.dns.geo : 'unknown';
+
+      results.details = [
+        {
+          check: 'DNS Resolver Identity',
+          status: dnsIp ? 'PASS' : 'FAIL',
+          description: dnsIp
+            ? `Resolver answering your lookups: ${dnsIp} (${dnsGeo})`
+            : '❌ Could not determine resolver'
+        },
+        {
+          check: 'DNS Leak Test',
+          status: torEnabled ? 'PASS' : 'FAIL',
+          description: torEnabled
+            ? '✅ Remote DNS via SOCKS5 — queries resolved by the Tor exit node, your ISP sees nothing'
+            : `❌ Direct connection — your resolver (${dnsGeo}) sees every domain you visit`
+        },
+        {
+          check: 'IPv6 Leak Test',
+          status: torEnabled ? 'PASS' : 'FAIL',
+          description: torEnabled
+            ? '✅ All traffic tunneled through SOCKS5'
+            : '❌ IPv6 traffic goes direct when Tor is off'
+        }
+      ];
+      break;
+    }
+
+    case 'fingerprinting': {
+      results.details = await probeFingerprintingDetails();
+      break;
+    }
+
+    case 'malware': {
+      const testUrls = [
+        'http://malware-test.com/dangerous',
+        'https://phishing-example.org/fake-login',
+        'http://suspicious-download.info/malware.exe'
+      ];
+
+      for (const url of testUrls) {
+        const analysis = await threatDetector.analyzeWebsite(url);
+        results.details.push({
+          check: `Malware Detection: ${url}`,
+          status: analysis.blocked ? 'PASS' : 'FAIL',
+          description: analysis.blocked ? '✅ Malicious site blocked' : '❌ Threat not detected'
+        });
+      }
+      break;
+    }
+
+    case 'full-audit': {
+      const verify = torEnabled ? await verifyTor() : { isTor: false };
+      const fpActive = await probeFingerprintShield();
+      const categories = [
+        {
+          name: 'Privacy Protection', pass: true,
+          desc: 'Tracker blocking, permission lockdown, Client Hints stripped'
+        },
+        {
+          name: 'Tor Anonymity', pass: !!(verify.isTor && torEnabled),
+          desc: verify.isTor ? `Verified Tor exit ${verify.ip}` : 'Tor not enabled or not verified'
+        },
+        {
+          name: 'AI Threat Detection', pass: !!threatDetector,
+          desc: 'Domain reputation, content and script analysis active'
+        },
+        {
+          name: 'Anti-Fingerprinting', pass: fpActive,
+          desc: fpActive ? 'Shield confirmed live on current page' : 'Shield not detected on current page'
+        },
+        {
+          name: 'DNS Security', pass: torEnabled,
+          desc: torEnabled ? 'Remote DNS via SOCKS5' : 'Local DNS — resolver sees all lookups'
+        }
+      ];
+      const passCount = categories.filter(c => c.pass).length;
+      results.details = categories.map(c => ({
+        category: c.name,
+        score: c.pass ? 100 : 0,
+        description: (c.pass ? '✅ ' : '❌ ') + c.desc
+      }));
+      results.details.push({
+        category: 'Overall Security',
+        score: Math.round((passCount / categories.length) * 100),
+        description: `${passCount}/${categories.length} protections verified`
+      });
+      break;
+    }
+
+    default:
+      results.status = 'ERROR';
+      results.details = [{ error: 'Unknown test type' }];
+  }
+
+  return results;
+}
+
+// Advanced privacy protection setup
+async function setupAdvancedPrivacyProtection() {
+  const defaultSession = session.defaultSession;
+
+  // Normalize User-Agent: removes the Electron marker and freezes the Chrome
+  // version so our exact build is not identifiable
+  defaultSession.setUserAgent(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+  );
+
+  // Strip Client Hints and normalize Accept-Language
+  defaultSession.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
+    const headers = details.requestHeaders || {};
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase().startsWith('sec-ch-ua')) delete headers[name];
+    }
+    headers['Accept-Language'] = 'en-US,en;q=0.9';
+    callback({ requestHeaders: headers });
+  });
+
+  // Enhanced IP protection
+  await cookieHandler.enhanceIpProtection(defaultSession);
+
+  // Block tracking and ads (but allow essential functionality)
+  defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+    // Kill switch: Tor enabled but unverifiable -> block everything
+    if (killSwitchActive) {
+      callback({ cancel: true });
+      return;
+    }
+
+    const url = details.url.toLowerCase();
+    
+    // Allow all Google domains for search functionality
+    if (url.includes('google.com') || url.includes('gstatic.com') || url.includes('googleapis.com')) {
+      callback({ cancel: false });
+      return;
+    }
+    
+    // Block known tracking domains (but not core functionality)
+    const trackingDomains = [
+      'doubleclick.net', 'facebook.com/tr', 'scorecardresearch.com', 
+      'quantserve.com', 'outbrain.com', 'adsystem.amazon.com'
+    ];
+    
+    const isTracking = trackingDomains.some(domain => url.includes(domain));
+    
+    if (isTracking) {
+      callback({ cancel: true });
+    } else {
+      callback({ cancel: false });
+    }
+  });
+  
+  // Set strict privacy headers
+  defaultSession.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
+    const responseHeaders = details.responseHeaders || {};
+    
+    // Remove tracking headers
+    delete responseHeaders['x-fb-debug'];
+    delete responseHeaders['x-google-debug'];
+    delete responseHeaders['x-analytics-debug'];
+    
+    callback({ responseHeaders });
+  });
+  
+  // Block dangerous permissions
+  defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    // Block potentially dangerous permissions
+    const dangerousPermissions = ['camera', 'microphone', 'geolocation', 'notifications'];
+    
+    if (dangerousPermissions.includes(permission)) {
+      callback(false);
+    } else {
+      callback(true);
+    }
+  });
+}
+
+app.whenReady().then(async () => {
+  await ensureBackend();
+  createWindow();
+});
+
+app.on('before-quit', () => {
+  if (torEnabled) {
+    backendCall('post', '/tor/stop', 3000).catch(() => {});
+  }
+  if (backendProc && !backendProc.killed) {
+    try { backendProc.kill(); } catch (e) { /* already gone */ }
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
+});

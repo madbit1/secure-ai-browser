@@ -1,0 +1,63 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+// Expose API to main world
+const browserAPI = {
+  createTab: (url) => ipcRenderer.invoke('create-tab', url),
+  switchTab: (index) => ipcRenderer.invoke('switch-tab', index),
+  closeTab: (index) => ipcRenderer.invoke('close-tab', index),
+  navigate: (url) => ipcRenderer.invoke('navigate', url),
+  goBack: () => ipcRenderer.invoke('go-back'),
+  goForward: () => ipcRenderer.invoke('go-forward'),
+  reload: () => ipcRenderer.invoke('reload'),
+  
+  // AI threat detection
+  scanWebsite: (url) => ipcRenderer.invoke('scan-website', url),
+  getProtectionStatus: () => ipcRenderer.invoke('get-protection-status'),
+  setProtectionLevel: (level) => ipcRenderer.invoke('set-protection-level', level),
+  runSecurityTest: (testType) => ipcRenderer.invoke('run-security-test', testType),
+
+  // Tor
+  torEnable: () => ipcRenderer.invoke('tor-enable'),
+  torDisable: () => ipcRenderer.invoke('tor-disable'),
+  torStatus: () => ipcRenderer.invoke('tor-status'),
+  torVerify: () => ipcRenderer.invoke('tor-verify'),
+  torNewIdentity: () => ipcRenderer.invoke('tor-new-identity'),
+  torSetAutoRotate: (enabled, intervalSec) =>
+    ipcRenderer.invoke('tor-auto-rotate', { enabled, intervalSec }),
+  torAutoRotateStatus: () => ipcRenderer.invoke('tor-auto-rotate-status'),
+  onTorStatusChanged: (callback) => ipcRenderer.on('tor-status-changed', (e, s) => callback(s)),
+  onTorKillSwitch: (callback) => ipcRenderer.on('tor-kill-switch', (e, s) => callback(s)),
+
+  // Encrypted password vault
+  vaultInit: (masterPassword, email) => ipcRenderer.invoke('vault:init', { masterPassword, email }),
+  vaultUnlock: (masterPassword) => ipcRenderer.invoke('vault:unlock', { masterPassword }),
+  vaultLock: () => ipcRenderer.invoke('vault:lock'),
+  vaultAdd: (entry) => ipcRenderer.invoke('vault:addEntry', entry),
+  vaultList: () => ipcRenderer.invoke('vault:listEntries'),
+  vaultDelete: (id) => ipcRenderer.invoke('vault:deleteEntry', id),
+  vaultRequestReset: () => ipcRenderer.invoke('vault:requestPasswordReset'),
+  vaultResetWithSecret: (secretKey, newMasterPassword) =>
+    ipcRenderer.invoke('vault:resetWithSecret', { secretKey, newMasterPassword }),
+  vaultRecoveryInfo: () => ipcRenderer.invoke('vault:getRecoveryInfo'),
+  
+  // Tab management
+  pinTab: (index) => ipcRenderer.invoke('pin-tab', index),
+  
+  // Download management
+  openDownloadFolder: () => ipcRenderer.invoke('open-download-folder'),
+  getDownloadFolder: () => ipcRenderer.invoke('get-download-folder'),
+  setDownloadFolder: () => ipcRenderer.invoke('set-download-folder'),
+  
+  onTabsUpdated: (callback) => ipcRenderer.on('tabs-updated', (e, tabs) => callback(tabs)),
+  onUrlChanged: (callback) => ipcRenderer.on('url-changed', (e, url) => callback(url)),
+  onThreatAnalysis: (callback) => ipcRenderer.on('threat-analysis', (e, analysis) => callback(analysis)),
+  onCookieHandled: (callback) => ipcRenderer.on('cookie-handled', (e, result) => callback(result)),
+  onDownloadProgress: (callback) => ipcRenderer.on('download-progress', (e, data) => callback(data)),
+  onDownloadComplete: (callback) => ipcRenderer.on('download-complete', (e, data) => callback(data))
+};
+
+// Expose API to main world
+contextBridge.exposeInMainWorld('browserAPI', browserAPI);
+
+console.log('✅ Preload script loaded successfully');
+console.log('✅ browserAPI exposed with methods:', Object.keys(browserAPI));

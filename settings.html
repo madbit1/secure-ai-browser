@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Settings - Secure AI Browser</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --surface: #161b22;
+            --surface-2: #1c2128;
+            --border: #30363d;
+            --text: #c9d1d9;
+            --text-dim: #8b949e;
+            --accent: #58a6ff;
+            --accent-dim: #1f6feb;
+            --success: #3fb950;
+            --danger: #f85149;
+            --warning: #d29922;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 24px;
+        }
+
+        .settings-container {
+            max-width: 860px;
+            margin: 0 auto;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+            overflow: hidden;
+        }
+
+        .settings-header {
+            background: linear-gradient(135deg, #0d1117 0%, #161b22 60%, #1f2937 100%);
+            border-bottom: 1px solid var(--border);
+            color: var(--text);
+            padding: 24px;
+            text-align: center;
+        }
+
+        .settings-header h1 { margin: 0 0 6px; font-size: 22px; }
+        .settings-header p { margin: 0; color: var(--text-dim); font-size: 13px; }
+
+        .settings-nav {
+            display: flex;
+            background: var(--surface-2);
+            border-bottom: 1px solid var(--border);
+            overflow-x: auto;
+        }
+
+        .nav-item {
+            flex: 1;
+            padding: 12px 10px;
+            text-align: center;
+            color: var(--text-dim);
+            cursor: pointer;
+            font-size: 13px;
+            border-bottom: 2px solid transparent;
+            transition: color 0.15s, border-color 0.15s, background 0.15s;
+            white-space: nowrap;
+        }
+
+        .nav-item:hover { background: var(--border); color: var(--text); }
+        .nav-item.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+        .settings-content {
+            padding: 24px;
+            min-height: 400px;
+        }
+
+        .section { display: none; animation: fadeIn 0.25s; }
+        .section.active { display: block; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: none; }
+        }
+
+        .setting-group {
+            margin-bottom: 24px;
+            padding: 16px 18px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface-2);
+        }
+
+        .setting-group h3 {
+            margin-top: 0;
+            color: var(--text);
+            font-size: 15px;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 8px;
+        }
+
+        .setting-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 11px 0;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .setting-item:last-child { border-bottom: none; }
+
+        .setting-label {
+            font-weight: 600;
+            font-size: 13px;
+            color: var(--text);
+        }
+
+        .setting-description {
+            font-size: 12px;
+            color: var(--text-dim);
+            margin-top: 3px;
+        }
+
+        .toggle {
+            position: relative;
+            flex-shrink: 0;
+            width: 46px;
+            height: 24px;
+            background: var(--border);
+            border-radius: 24px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .toggle.active { background: var(--accent-dim); }
+
+        .toggle::after {
+            content: '';
+            position: absolute;
+            width: 18px;
+            height: 18px;
+            background: #fff;
+            border-radius: 50%;
+            top: 3px;
+            left: 3px;
+            transition: left 0.2s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+        }
+
+        .toggle.active::after { left: 25px; }
+
+        .btn {
+            padding: 7px 14px;
+            background: var(--accent-dim);
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: filter 0.15s;
+        }
+
+        .btn:hover { filter: brightness(1.2); }
+        .btn.danger { background: var(--danger); }
+        .btn.success { background: var(--success); color: #0d1117; font-weight: 600; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .status-indicator {
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .status-connected { background: rgba(63,185,80,0.15); color: var(--success); }
+        .status-disconnected { background: rgba(248,81,73,0.15); color: var(--danger); }
+        .status-protected { background: rgba(88,166,255,0.15); color: var(--accent); }
+
+        input[type="text"], input[type="password"], input[type="email"] {
+            padding: 8px 10px;
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            width: 200px;
+            font-size: 13px;
+            outline: none;
+        }
+
+        input[type="text"]:focus, input[type="password"]:focus, input[type="email"]:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(88,166,255,0.15);
+        }
+
+        input::placeholder { color: var(--text-dim); }
+
+        .test-results {
+            margin-top: 10px;
+            padding: 12px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            border-left: 3px solid var(--accent);
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <div class="settings-container">
+        <div class="settings-header">
+            <h1>🛡️ Secure AI Browser Settings</h1>
+            <p>Configure your secure browsing experience</p>
+        </div>
+        
+        <div class="settings-nav">
+            <div class="nav-item active" onclick="showSection('general')">🔧 General</div>
+            <div class="nav-item" onclick="showSection('security')">🛡️ Security</div>
+            <div class="nav-item" onclick="showSection('tor')">🧅 Tor</div>
+            <div class="nav-item" onclick="showSection('ai')">🤖 AI Protection</div>
+            <div class="nav-item" onclick="showSection('vault')">🔐 Password Vault</div>
+            <div class="nav-item" onclick="showSection('favorites')">⭐ Favorites</div>
+            <div class="nav-item" onclick="showSection('tests')">🧪 Tests</div>
+        </div>
+        
+        <div class="settings-content">
+            <!-- General Settings -->
+            <div id="general" class="section active">
+                <div class="setting-group">
+                    <h3>🌐 Browser Settings</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Show Favorites Bar</div>
+                            <div class="setting-description">Display bookmarks bar below address bar</div>
+                        </div>
+                        <div class="toggle" onclick="toggleSetting(this, 'favoritesBar')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Block Pop-ups</div>
+                            <div class="setting-description">Prevent unwanted pop-up windows</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'blockPopups')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Home Page</div>
+                            <div class="setting-description">Default page when opening new tabs</div>
+                        </div>
+                        <input type="text" value="https://google.com" id="homepage">
+                    </div>
+                </div>
+                
+                <div class="setting-group">
+                    <h3>🎨 Appearance</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Dark Mode</div>
+                            <div class="setting-description">Use dark theme for browser interface</div>
+                        </div>
+                        <div class="toggle" onclick="toggleSetting(this, 'darkMode')"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Security Settings -->
+            <div id="security" class="section">
+                <div class="setting-group">
+                    <h3>🔒 Privacy Protection</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Block Trackers</div>
+                            <div class="setting-description">Prevent websites from tracking your activity</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'blockTrackers')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Anti-Fingerprinting</div>
+                            <div class="setting-description">Protect against browser fingerprinting</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'antiFingerprint')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Block Third-Party Cookies</div>
+                            <div class="setting-description">Prevent cross-site tracking cookies</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'blockCookies')"></div>
+                    </div>
+                </div>
+                
+                <div class="setting-group">
+                    <h3>🛡️ Advanced Security</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">HTTPS Only</div>
+                            <div class="setting-description">Force secure connections when possible</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'httpsOnly')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">DNS over HTTPS</div>
+                            <div class="setting-description">Encrypt DNS queries for privacy</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'dnsOverHttps')"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Tor Settings -->
+            <div id="tor" class="section">
+                <div class="setting-group">
+                    <h3>🧅 Tor Network</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Tor Status</div>
+                            <div class="setting-description">Current Tor connection status</div>
+                        </div>
+                        <span class="status-indicator status-disconnected" id="torStatus">Disconnected</span>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Enable Tor</div>
+                            <div class="setting-description">Route traffic through Tor network</div>
+                        </div>
+                        <div class="toggle" onclick="toggleTor(this)" id="torToggle"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">New Identity</div>
+                            <div class="setting-description">Request new Tor circuit</div>
+                        </div>
+                        <button class="btn" onclick="newTorIdentity()">New Identity</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Auto-Rotate Identity</div>
+                            <div class="setting-description">Automatically get a new Tor exit on a timer (min 15s — Tor rate-limits NEWNYM)</div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <input type="number" id="rotateInterval" min="15" max="3600" value="60" style="width: 70px;" title="Seconds between rotations">
+                            <div class="toggle" onclick="toggleAutoRotate(this)" id="autoRotateToggle"></div>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Last Exit IP</div>
+                            <div class="setting-description">Most recent verified Tor exit</div>
+                        </div>
+                        <span style="font-family: monospace; font-size: 12px;" id="torExitIp">—</span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- AI Protection -->
+            <div id="ai" class="section">
+                <div class="setting-group">
+                    <h3>🤖 AI Security Agent</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">AI Protection Status</div>
+                            <div class="setting-description">Current AI security status</div>
+                        </div>
+                        <span class="status-indicator status-protected" id="aiStatus">Protected</span>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Enable AI Protection</div>
+                            <div class="setting-description">Use AI to detect and block threats</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'aiProtection')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Learning Mode</div>
+                            <div class="setting-description">Allow AI to learn from your browsing patterns</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'aiLearning')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Scan All Pages</div>
+                            <div class="setting-description">Automatically scan each page for vulnerabilities</div>
+                        </div>
+                        <button class="btn" onclick="runAIScan()">Run AI Scan</button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Password Vault -->
+            <div id="vault" class="section">
+                <div class="setting-group">
+                    <h3>🔐 Password Manager</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Vault Status</div>
+                            <div class="setting-description">Current vault status and statistics</div>
+                        </div>
+                        <div>
+                            <span id="vaultStatus" class="status-indicator status-disconnected">Locked</span>
+                            <span style="margin-left: 10px; font-size: 12px; color: #666;" id="vaultStats">0 passwords stored</span>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Master Password</div>
+                            <div class="setting-description">Unlock vault or change master password</div>
+                        </div>
+                        <div>
+                            <input type="password" placeholder="Master password" id="masterPasswordInput" style="margin-right: 10px;">
+                            <button class="btn" onclick="unlockVault()" id="unlockBtn">Unlock</button>
+                            <button class="btn" onclick="changeMasterPassword()" style="margin-left: 5px;">Change</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Quick Add Password</div>
+                            <div class="setting-description">Add a new password entry</div>
+                        </div>
+                        <button class="btn success" onclick="showAddPasswordDialog()" id="addPasswordBtn" disabled>+ Add Password</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Password Generator</div>
+                            <div class="setting-description">Generate secure passwords</div>
+                        </div>
+                        <button class="btn" onclick="showPasswordGenerator()">🎲 Generate</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Auto-Fill Passwords</div>
+                            <div class="setting-description">Automatically fill saved passwords</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'autoFill')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Recovery Email</div>
+                            <div class="setting-description">Email for password recovery</div>
+                        </div>
+                        <input type="email" placeholder="your@email.com" id="recoveryEmail">
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Vault Management</div>
+                            <div class="setting-description">Import, export, and manage vault data</div>
+                        </div>
+                        <div>
+                            <button class="btn success" onclick="exportVault()">📥 Export</button>
+                            <button class="btn" onclick="importVault()" style="margin-left: 5px;">📤 Import</button>
+                            <button class="btn" onclick="showVaultManager()" style="margin-left: 5px;">🗂️ Manage</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Password List -->
+                <div class="setting-group" id="passwordListGroup" style="display: none;">
+                    <h3>🗝️ Stored Passwords</h3>
+                    <div id="passwordList" style="max-height: 300px; overflow-y: auto;">
+                        <!-- Password entries will be populated here -->
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Favorites -->
+            <div id="favorites" class="section">
+                <div class="setting-group">
+                    <h3>⭐ Bookmarks Management</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Import Bookmarks</div>
+                            <div class="setting-description">Import from other browsers</div>
+                        </div>
+                        <button class="btn" onclick="importBookmarks()">Import</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Export Bookmarks</div>
+                            <div class="setting-description">Export to HTML file</div>
+                        </div>
+                        <button class="btn success" onclick="exportBookmarks()">Export</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Sync Bookmarks</div>
+                            <div class="setting-description">Synchronize across devices</div>
+                        </div>
+                        <div class="toggle" onclick="toggleSetting(this, 'syncBookmarks')"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Tests -->
+            <div id="tests" class="section">
+                <div class="setting-group">
+                    <h3>🧪 Security Tests</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Privacy Test</div>
+                            <div class="setting-description">Test tracking protection effectiveness</div>
+                        </div>
+                        <button class="btn" onclick="runPrivacyTest()">Run Test</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Tor Connection Test</div>
+                            <div class="setting-description">Verify Tor anonymity</div>
+                        </div>
+                        <button class="btn" onclick="runTorTest()">Run Test</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">DNS Leak Test</div>
+                            <div class="setting-description">Check for DNS leaks</div>
+                        </div>
+                        <button class="btn" onclick="runDNSTest()">Run Test</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Fingerprinting Test</div>
+                            <div class="setting-description">Test anti-fingerprinting protection</div>
+                        </div>
+                        <button class="btn" onclick="runFingerprintTest()">Run Test</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Malware Detection Test</div>
+                            <div class="setting-description">Test AI threat detection capabilities</div>
+                        </div>
+                        <button class="btn" onclick="runMalwareTest()">Run Test</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Full Security Audit</div>
+                            <div class="setting-description">Complete security assessment</div>
+                        </div>
+                        <button class="btn success" onclick="runFullAudit()">Run Full Audit</button>
+                    </div>
+                </div>
+                <div id="testResults" class="test-results" style="display: none;">
+                    <h4>Test Results:</h4>
+                    <div id="testOutput"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function showSection(sectionId) {
+            // Hide all sections
+            document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            
+            // Show selected section
+            document.getElementById(sectionId).classList.add('active');
+            event.target.classList.add('active');
+        }
+        
+        function toggleSetting(toggle, setting) {
+            toggle.classList.toggle('active');
+            const isActive = toggle.classList.contains('active');
+            
+            // Apply the setting immediately
+            switch(setting) {
+                case 'favoritesBar':
+                    if (window.parent && window.parent.toggleFavoritesBar) {
+                        window.parent.toggleFavoritesBar();
+                    }
+                    break;
+                case 'darkMode':
+                    if (window.parent && window.parent.toggleDarkMode) {
+                        window.parent.toggleDarkMode();
+                    }
+                    break;
+                default:
+                    console.log(`Toggle ${setting}:`, isActive);
+            }
+        }
+        
+        async function toggleTor(toggle) {
+            const status = document.getElementById('torStatus');
+            const api = window.browserAPI;
+            const enabling = !toggle.classList.contains('active');
+
+            if (!api || !api.torEnable) {
+                toggle.classList.toggle('active');
+                status.textContent = 'Unavailable';
+                status.className = 'status-indicator status-disconnected';
+                return;
+            }
+
+            if (enabling) {
+                status.textContent = 'Connecting...';
+                status.className = 'status-indicator status-disconnected';
+                const result = await api.torEnable();
+                if (result && result.success && result.verify && result.verify.isTor) {
+                    toggle.classList.add('active');
+                    status.textContent = 'Connected (' + result.verify.ip + ')';
+                    status.className = 'status-indicator status-connected';
+                } else {
+                    status.textContent = 'Failed: ' + ((result && result.error) || 'not verified as Tor');
+                    status.className = 'status-indicator status-disconnected';
+                }
+            } else {
+                await api.torDisable();
+                toggle.classList.remove('active');
+                status.textContent = 'Disconnected';
+                status.className = 'status-indicator status-disconnected';
+            }
+        }
+
+        async function toggleAutoRotate(toggle) {
+            const api = window.browserAPI;
+            if (!api || !api.torSetAutoRotate) {
+                alert('Tor controls unavailable');
+                return;
+            }
+            const enabling = !toggle.classList.contains('active');
+            const intervalSec = parseInt(document.getElementById('rotateInterval').value, 10) || 60;
+            const result = await api.torSetAutoRotate(enabling, intervalSec);
+            if (result && result.active) {
+                toggle.classList.add('active');
+                showNotification(`Auto-rotating identity every ${result.intervalSec}s`, 'success');
+            } else {
+                toggle.classList.remove('active');
+                showNotification('Auto-rotate off', 'info');
+            }
+        }
+
+        // Reflect real Tor state when the settings page opens
+        (async function initTorStatus() {
+            const api = window.browserAPI;
+            if (!api || !api.torStatus) return;
+            try {
+                const s = await api.torStatus();
+                if (s && s.proxyActive) {
+                    const toggle = document.getElementById('torToggle');
+                    const status = document.getElementById('torStatus');
+                    toggle.classList.add('active');
+                    status.textContent = 'Connected';
+                    status.className = 'status-indicator status-connected';
+                }
+                if (api.torAutoRotateStatus) {
+                    const r = await api.torAutoRotateStatus();
+                    if (r && r.lastExitIp) {
+                        document.getElementById('torExitIp').textContent = r.lastExitIp;
+                    }
+                    if (r && r.active) {
+                        document.getElementById('autoRotateToggle').classList.add('active');
+                        document.getElementById('rotateInterval').value = r.intervalSec;
+                    }
+                }
+            } catch (e) { /* backend unreachable */ }
+        })();
+
+        // Keep exit IP display fresh
+        if (window.browserAPI && window.browserAPI.onTorStatusChanged) {
+            window.browserAPI.onTorStatusChanged(s => {
+                if (s && s.ip) document.getElementById('torExitIp').textContent = s.ip;
+            });
+        }
+        if (window.browserAPI && window.browserAPI.onTorKillSwitch) {
+            window.browserAPI.onTorKillSwitch(s => {
+                const status = document.getElementById('torStatus');
+                if (s && s.active) {
+                    status.textContent = 'KILL SWITCH — all traffic blocked';
+                    status.className = 'status-indicator status-disconnected';
+                } else if (s) {
+                    status.textContent = 'Connected';
+                    status.className = 'status-indicator status-connected';
+                }
+            });
+        }
+        
+        async function newTorIdentity() {
+            const api = window.browserAPI;
+            const status = document.getElementById('torStatus');
+            if (!api || !api.torNewIdentity) {
+                alert('Tor controls unavailable');
+                return;
+            }
+            status.textContent = 'Requesting new circuit...';
+            status.className = 'status-indicator status-disconnected';
+            const result = await api.torNewIdentity();
+            if (result && result.success && result.verify && result.verify.isTor) {
+                status.textContent = 'Connected (' + result.verify.ip + ')';
+                status.className = 'status-indicator status-connected';
+            } else {
+                status.textContent = 'Failed: ' + ((result && result.error) || 'no new circuit');
+                status.className = 'status-indicator status-disconnected';
+            }
+        }
+        
+        let vaultUnlocked = false;
+        let storedPasswords = [];
+
+        async function unlockVault() {
+            const api = window.browserAPI;
+            const password = document.getElementById('masterPasswordInput').value;
+            if (!password) {
+                alert('Please enter master password');
+                return;
+            }
+            if (!api || !api.vaultUnlock) {
+                alert('Vault unavailable');
+                return;
+            }
+
+            let result = await api.vaultUnlock(password);
+
+            // First run: no vault yet -> create it with this master password
+            if (result && !result.ok && /not initialized/i.test(result.error || '')) {
+                if (password.length < 10) {
+                    alert('Choose a master password of at least 10 characters to create the vault');
+                    return;
+                }
+                const email = document.getElementById('recoveryEmail').value.trim();
+                result = await api.vaultInit(password, email);
+                if (result && result.ok && result.secretKey) {
+                    alert('Vault created.\n\nYOUR RECOVERY KEY (save it somewhere safe — it cannot be shown again easily):\n\n' + result.secretKey);
+                }
+            }
+
+            if (result && result.ok) {
+                vaultUnlocked = true;
+                document.getElementById('vaultStatus').textContent = 'Unlocked';
+                document.getElementById('vaultStatus').className = 'status-indicator status-connected';
+                document.getElementById('addPasswordBtn').disabled = false;
+                document.getElementById('passwordListGroup').style.display = 'block';
+                document.getElementById('unlockBtn').textContent = 'Lock';
+                document.getElementById('unlockBtn').onclick = lockVault;
+                document.getElementById('masterPasswordInput').value = '';
+
+                await loadPasswordList();
+                updateVaultStats();
+                showNotification('Vault unlocked successfully!', 'success');
+            } else {
+                alert((result && result.error) || 'Invalid master password');
+            }
+        }
+
+        async function lockVault() {
+            const api = window.browserAPI;
+            if (api && api.vaultLock) await api.vaultLock();
+            vaultUnlocked = false;
+            storedPasswords = [];
+            document.getElementById('vaultStatus').textContent = 'Locked';
+            document.getElementById('vaultStatus').className = 'status-indicator status-disconnected';
+            document.getElementById('addPasswordBtn').disabled = true;
+            document.getElementById('passwordListGroup').style.display = 'none';
+            document.getElementById('unlockBtn').textContent = 'Unlock';
+            document.getElementById('unlockBtn').onclick = unlockVault;
+
+            showNotification('Vault locked', 'info');
+        }
+
+        async function loadPasswordList() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultList) return;
+            const result = await api.vaultList();
+            storedPasswords = (result && result.ok && result.items) ? result.items : [];
+            displayPasswordList();
+        }
+        
+        function displayPasswordList() {
+            const passwordList = document.getElementById('passwordList');
+            passwordList.innerHTML = '';
+            
+            if (storedPasswords.length === 0) {
+                passwordList.innerHTML = '<p style="text-align: center; color: var(--text-dim); padding: 20px;">No passwords stored</p>';
+                return;
+            }
+
+            storedPasswords.forEach(entry => {
+                const entryDiv = document.createElement('div');
+                entryDiv.style.cssText = 'border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin: 5px 0; background: var(--surface); color: var(--text);';
+
+                entryDiv.innerHTML = `
+                    <div style="display: flex; justify-content: between; align-items: center;">
+                        <div style="flex: 1;">
+                            <strong>${entry.title}</strong><br>
+                            <small style="color: var(--text-dim);">${entry.username} • ${entry.url}</small><br>
+                            <small style="color: var(--text-dim); opacity: 0.7;">Added: ${new Date(entry.created).toLocaleDateString()}</small>
+                        </div>
+                        <div style="display: flex; gap: 5px;">
+                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="copyPassword('${entry.id}')">📋 Copy</button>
+                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="editPassword('${entry.id}')">✏️ Edit</button>
+                            <button class="btn danger" style="padding: 4px 8px; font-size: 12px;" onclick="deletePassword('${entry.id}')">🗑️ Delete</button>
+                        </div>
+                    </div>
+                `;
+                
+                passwordList.appendChild(entryDiv);
+            });
+        }
+        
+        function updateVaultStats() {
+            document.getElementById('vaultStats').textContent = `${storedPasswords.length} passwords stored`;
+        }
+        
+        function showAddPasswordDialog() {
+            if (!vaultUnlocked) {
+                alert('Please unlock vault first');
+                return;
+            }
+            
+            const dialog = document.createElement('div');
+            dialog.style.cssText = `
+                position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999999;
+                background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center;
+            `;
+            
+            dialog.innerHTML = `
+                <div style="background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 20px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); min-width: 400px;">
+                    <h3 style="margin: 0 0 15px 0;">🔑 Add Password</h3>
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; margin-bottom: 5px;">Title:</label>
+                        <input type="text" id="pwTitle" placeholder="Website or service name" style="width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-sizing: border-box;">
+                    </div>
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; margin-bottom: 5px;">URL:</label>
+                        <input type="text" id="pwUrl" placeholder="https://example.com" style="width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-sizing: border-box;">
+                    </div>
+                    <div style="margin-bottom: 10px;">
+                        <label style="display: block; margin-bottom: 5px;">Username:</label>
+                        <input type="text" id="pwUsername" placeholder="Username or email" style="width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-sizing: border-box;">
+                    </div>
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px;">Password:</label>
+                        <div style="display: flex; gap: 5px;">
+                            <input type="password" id="pwPassword" placeholder="Password" style="flex: 1; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px;">
+                            <button type="button" onclick="generatePasswordInDialog()" style="padding: 8px 12px; background: var(--accent-dim); color: white; border: none; border-radius: 6px; cursor: pointer;">Generate</button>
+                            <button type="button" onclick="togglePasswordVisibility('pwPassword')" style="padding: 8px 12px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;">👁️</button>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                        <button onclick="this.closest('div').closest('div').remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Cancel</button>
+                        <button onclick="saveNewPassword(this)" style="padding: 8px 16px; background: var(--success); color: #0d1117; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">Save Password</button>
+                    </div>
+                </div>
+            `;
+            
+            document.body.appendChild(dialog);
+            document.getElementById('pwTitle').focus();
+        }
+        
+        function generatePasswordInDialog() {
+            const password = generateSecurePassword();
+            document.getElementById('pwPassword').value = password;
+        }
+        
+        function togglePasswordVisibility(inputId) {
+            const input = document.getElementById(inputId);
+            input.type = input.type === 'password' ? 'text' : 'password';
+        }
+        
+        async function saveNewPassword(button) {
+            const api = window.browserAPI;
+            const title = document.getElementById('pwTitle').value.trim();
+            const url = document.getElementById('pwUrl').value.trim();
+            const username = document.getElementById('pwUsername').value.trim();
+            const password = document.getElementById('pwPassword').value;
+
+            if (!title || !username || !password) {
+                alert('Please fill in required fields');
+                return;
+            }
+            if (!api || !api.vaultAdd) {
+                alert('Vault unavailable');
+                return;
+            }
+
+            const result = await api.vaultAdd({
+                title,
+                url,
+                username,
+                password,
+                created: new Date().toISOString()
+            });
+            if (!result || !result.ok) {
+                alert('Failed to save: ' + ((result && result.error) || 'vault error'));
+                return;
+            }
+
+            await loadPasswordList();
+            updateVaultStats();
+
+            button.closest('div').closest('div').remove();
+            showNotification(`Password for ${title} saved successfully!`, 'success');
+        }
+
+        function generateSecurePassword(length = 16) {
+            const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
+            const bytes = new Uint32Array(length);
+            crypto.getRandomValues(bytes);
+            let password = '';
+            for (let i = 0; i < length; i++) {
+                password += charset.charAt(bytes[i] % charset.length);
+            }
+            return password;
+        }
+        
+        function showPasswordGenerator() {
+            const dialog = document.createElement('div');
+            dialog.style.cssText = `
+                position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999999;
+                background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center;
+            `;
+            
+            dialog.innerHTML = `
+                <div style="background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 20px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); min-width: 400px;">
+                    <h3 style="margin: 0 0 15px 0;">🎲 Password Generator</h3>
+                    <div style="margin-bottom: 15px;">
+                        <label style="display: block; margin-bottom: 5px;">Length: <span id="lengthValue">16</span></label>
+                        <input type="range" id="lengthSlider" min="8" max="32" value="16" style="width: 100%;" oninput="document.getElementById('lengthValue').textContent = this.value">
+                    </div>
+                    <div style="margin-bottom: 15px;">
+                        <input type="text" id="generatedPassword" readonly style="width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-family: monospace; box-sizing: border-box;">
+                    </div>
+                    <div style="display: flex; gap: 10px; justify-content: space-between; margin-bottom: 15px;">
+                        <button onclick="generateNewPassword()" style="padding: 8px 16px; background: var(--accent-dim); color: white; border: none; border-radius: 6px; cursor: pointer;">Generate New</button>
+                        <button onclick="copyToClipboard(document.getElementById('generatedPassword').value)" style="padding: 8px 16px; background: var(--success); color: #0d1117; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">Copy</button>
+                    </div>
+                    <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                        <button onclick="this.closest('div').closest('div').remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Close</button>
+                    </div>
+                </div>
+            `;
+            
+            document.body.appendChild(dialog);
+            generateNewPassword();
+        }
+        
+        function generateNewPassword() {
+            const length = document.getElementById('lengthSlider').value;
+            const password = generateSecurePassword(parseInt(length));
+            document.getElementById('generatedPassword').value = password;
+        }
+        
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                showNotification('Copied to clipboard!', 'success');
+            });
+        }
+        
+        function copyPassword(id) {
+            const entry = storedPasswords.find(p => p.id === id);
+            if (entry && entry.password) {
+                copyToClipboard(entry.password);
+            } else {
+                showNotification('No password stored for this entry', 'warning');
+            }
+        }
+
+        async function editPassword(id) {
+            const api = window.browserAPI;
+            const entry = storedPasswords.find(p => p.id === id);
+            if (!entry || !api || !api.vaultDelete || !api.vaultAdd) return;
+
+            const newPassword = prompt(`New password for ${entry.title}:`, entry.password || '');
+            if (newPassword === null || newPassword === '') return;
+
+            await api.vaultDelete(id);
+            const result = await api.vaultAdd({
+                title: entry.title,
+                url: entry.url,
+                username: entry.username,
+                password: newPassword,
+                created: entry.created || new Date().toISOString()
+            });
+            if (result && result.ok) {
+                await loadPasswordList();
+                updateVaultStats();
+                showNotification('Password updated', 'success');
+            } else {
+                alert('Update failed: ' + ((result && result.error) || 'vault error'));
+            }
+        }
+
+        async function deletePassword(id) {
+            const api = window.browserAPI;
+            if (confirm('Are you sure you want to delete this password?')) {
+                if (api && api.vaultDelete) await api.vaultDelete(id);
+                await loadPasswordList();
+                updateVaultStats();
+                showNotification('Password deleted', 'info');
+            }
+        }
+
+        async function changeMasterPassword() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultResetWithSecret) {
+                alert('Vault unavailable');
+                return;
+            }
+            const secretKey = prompt('Enter your recovery secret key:');
+            if (!secretKey) return;
+            const newPassword = prompt('Enter new master password (minimum 10 characters):');
+            if (!newPassword) return;
+            if (newPassword.length < 10) {
+                alert('Password must be at least 10 characters long');
+                return;
+            }
+            const result = await api.vaultResetWithSecret(secretKey, newPassword);
+            if (result && result.ok) {
+                showNotification('Master password updated successfully!', 'success');
+            } else {
+                alert((result && result.error) || 'Failed to update master password');
+            }
+        }
+        
+        function exportVault() {
+            if (!vaultUnlocked) {
+                alert('Please unlock vault first');
+                return;
+            }
+            
+            const exportData = {
+                version: '1.0',
+                exported: new Date().toISOString(),
+                passwords: storedPasswords
+            };
+            
+            const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'vault-backup.json';
+            a.click();
+            URL.revokeObjectURL(url);
+            
+            showNotification('Vault exported successfully!', 'success');
+        }
+        
+        function importVault() {
+            if (!vaultUnlocked) {
+                alert('Please unlock vault first');
+                return;
+            }
+            const api = window.browserAPI;
+            if (!api || !api.vaultAdd) {
+                alert('Vault unavailable');
+                return;
+            }
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.json';
+            input.onchange = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = async (e) => {
+                        try {
+                            const data = JSON.parse(e.target.result);
+                            if (data.passwords && Array.isArray(data.passwords)) {
+                                for (const entry of data.passwords) {
+                                    await api.vaultAdd({
+                                        title: entry.title || 'Untitled',
+                                        url: entry.url || '',
+                                        username: entry.username || '',
+                                        password: entry.password || '',
+                                        created: entry.created || new Date().toISOString()
+                                    });
+                                }
+                                await loadPasswordList();
+                                updateVaultStats();
+                                showNotification('Vault imported successfully!', 'success');
+                            } else {
+                                alert('Invalid vault file format');
+                            }
+                        } catch (err) {
+                            alert('Error reading vault file');
+                        }
+                    };
+                    reader.readAsText(file);
+                }
+            };
+            input.click();
+        }
+
+        function showVaultManager() {
+            showNotification('Advanced vault management coming soon!', 'info');
+        }
+
+        // Populate recovery email field when the page loads
+        (async function initVaultInfo() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultRecoveryInfo) return;
+            try {
+                const info = await api.vaultRecoveryInfo();
+                if (info && info.ok && info.email) {
+                    document.getElementById('recoveryEmail').value = info.email;
+                }
+            } catch (e) { /* vault not initialized */ }
+        })();
+        
+        function showNotification(message, type = 'info') {
+            const notification = document.createElement('div');
+            const colors = {
+                success: '#27ae60',
+                info: '#3498db',
+                warning: '#f39c12',
+                error: '#e74c3c'
+            };
+            
+            notification.style.cssText = `
+                position: fixed; top: 20px; right: 20px; z-index: 999999;
+                background: ${colors[type] || colors.info}; color: white; padding: 12px 20px;
+                border-radius: 4px; font-size: 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+                opacity: 0; transition: opacity 0.3s;
+            `;
+            notification.textContent = message;
+            document.body.appendChild(notification);
+            
+            setTimeout(() => notification.style.opacity = '1', 100);
+            setTimeout(() => {
+                notification.style.opacity = '0';
+                setTimeout(() => notification.remove(), 300);
+            }, 3000);
+        }
+        
+        function importBookmarks() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.html,.htm,.json';
+            input.onchange = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const text = e.target.result;
+                        const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
+                        const existing = new Set(favorites.map(f => f.url));
+                        let imported = 0;
+
+                        let items = [];
+                        if (file.name.endsWith('.json')) {
+                            const data = JSON.parse(text);
+                            const arr = Array.isArray(data) ? data : (data.bookmarks || []);
+                            items = arr.filter(i => i && i.url).map(i => ({
+                                title: i.title || i.url, url: i.url,
+                                folder: i.folder || 'Imported', tags: i.tags || []
+                            }));
+                        } else {
+                            // Netscape bookmark file format
+                            const re = /<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi;
+                            let m;
+                            while ((m = re.exec(text)) !== null) {
+                                const title = m[2].replace(/<[^>]+>/g, '').trim();
+                                if (/^https?:\/\//i.test(m[1])) {
+                                    items.push({ title: title || m[1], url: m[1], folder: 'Imported', tags: [] });
+                                }
+                            }
+                        }
+
+                        items.forEach(item => {
+                            if (!existing.has(item.url)) {
+                                existing.add(item.url);
+                                favorites.push({
+                                    title: item.title, url: item.url, folder: item.folder,
+                                    tags: item.tags, dateAdded: new Date().toISOString(), visitCount: 0
+                                });
+                                imported++;
+                            }
+                        });
+
+                        if (imported > 0) {
+                            localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+                            showNotification(`Imported ${imported} bookmarks`, 'success');
+                        } else {
+                            showNotification('No new bookmarks found in file', 'info');
+                        }
+                    } catch (err) {
+                        alert('Error reading bookmarks file');
+                    }
+                };
+                reader.readAsText(file);
+            };
+            input.click();
+        }
+
+        function exportBookmarks() {
+            const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
+            if (!favorites.length) {
+                alert('No bookmarks to export');
+                return;
+            }
+            const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const lines = [
+                '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+                '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+                '<TITLE>Bookmarks</TITLE>',
+                '<H1>Bookmarks</H1>',
+                '<DL><p>'
+            ];
+            const folders = {};
+            favorites.forEach(f => {
+                const name = f.folder || 'General';
+                (folders[name] = folders[name] || []).push(f);
+            });
+            for (const [folder, items] of Object.entries(folders)) {
+                lines.push(`<DT><H3>${esc(folder)}</H3>`, '<DL><p>');
+                items.forEach(f => lines.push(`<DT><A HREF="${esc(f.url)}">${esc(f.title)}</A>`));
+                lines.push('</DL><p>');
+            }
+            lines.push('</DL><p>');
+
+            const blob = new Blob([lines.join('\n')], { type: 'text/html' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'bookmarks.html';
+            a.click();
+            URL.revokeObjectURL(url);
+            showNotification(`Exported ${favorites.length} bookmarks`, 'success');
+        }
+        
+        async function runAIScan() {
+            try {
+                // Get current URL from main window (settings page context doesn't have direct access)
+                let currentUrl = 'https://google.com'; // Default
+                try {
+                    if (window.parent && window.parent.document) {
+                        const urlInput = window.parent.document.getElementById('urlInput');
+                        if (urlInput && urlInput.value) {
+                            currentUrl = urlInput.value;
+                        }
+                    }
+                } catch (e) {
+                    // Fallback if we can't access parent
+                    currentUrl = 'https://google.com';
+                }
+                
+                showTestResults('AI Security Scan', `Scanning ${currentUrl}...`);
+                
+                const result = await window.browserAPI.scanWebsite(currentUrl);
+                
+                if (result.error) {
+                    showTestResults('AI Security Scan', 'Error: ' + result.error);
+                    return;
+                }
+                
+                let output = `<strong>AI Security Scan Results</strong><br><br>`;
+                output += `<strong>URL:</strong> ${result.url}<br>`;
+                output += `<strong>Protection Level:</strong> ${result.protectionLevel}<br>`;
+                output += `<strong>Blocked:</strong> ${result.blocked ? 'Yes' : 'No'}<br><br>`;
+                
+                if (result.threats && result.threats.length > 0) {
+                    output += `<strong>🚨 Detected Threats (${result.threats.length}):</strong><br>`;
+                    result.threats.forEach(threat => {
+                        const color = threat.severity === 'HIGH' ? '#e74c3c' : threat.severity === 'MEDIUM' ? '#f39c12' : '#3498db';
+                        output += `<div style="margin: 5px 0; padding: 8px; border-left: 4px solid ${color}; background: var(--surface-2);">`;
+                        output += `<strong>${threat.type}</strong> (${threat.severity})<br>`;
+                        output += `${threat.description}`;
+                        output += `</div>`;
+                    });
+                } else {
+                    output += `<div style="padding: 8px; background: rgba(63,185,80,0.12); border-left: 4px solid var(--success); color: var(--success);">`;
+                    output += `✅ No threats detected - Website appears safe`;
+                    output += `</div>`;
+                }
+                
+                output += `<br><small>Scan completed at: ${new Date().toLocaleString()}</small>`;
+                
+                const resultDiv = document.getElementById('testResults');
+                const outputDiv = document.getElementById('testOutput');
+                
+                outputDiv.innerHTML = output;
+                resultDiv.style.display = 'block';
+                
+            } catch (error) {
+                console.error('AI scan error:', error);
+                showTestResults('AI Security Scan', 'Error: Failed to run AI scan - ' + error.message);
+            }
+        }
+        
+        async function runPrivacyTest() {
+            showTestResults('Privacy Test', 'Running advanced privacy analysis...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('privacy');
+                displayTestResults('Privacy Test', results);
+            } catch (error) {
+                showTestResults('Privacy Test', 'Error: ' + error.message);
+            }
+        }
+        
+        async function runTorTest() {
+            showTestResults('Tor Test', 'Testing Tor anonymity...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('tor');
+                displayTestResults('Tor Test', results);
+            } catch (error) {
+                showTestResults('Tor Test', 'Error: ' + error.message);
+            }
+        }
+        
+        async function runDNSTest() {
+            showTestResults('DNS Leak Test', 'Analyzing DNS security...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('dns');
+                displayTestResults('DNS Leak Test', results);
+            } catch (error) {
+                showTestResults('DNS Leak Test', 'Error: ' + error.message);
+            }
+        }
+        
+        async function runFingerprintTest() {
+            showTestResults('Fingerprinting Test', 'Testing anti-fingerprinting measures...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('fingerprinting');
+                displayTestResults('Fingerprinting Test', results);
+            } catch (error) {
+                showTestResults('Fingerprinting Test', 'Error: ' + error.message);
+            }
+        }
+        
+        async function runMalwareTest() {
+            showTestResults('Malware Detection Test', 'Testing AI threat detection...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('malware');
+                displayTestResults('Malware Detection Test', results);
+            } catch (error) {
+                showTestResults('Malware Detection Test', 'Error: ' + error.message);
+            }
+        }
+        
+        async function runFullAudit() {
+            showTestResults('Full Security Audit', 'Running comprehensive security analysis...');
+            try {
+                const results = await window.browserAPI.runSecurityTest('full-audit');
+                displayTestResults('Full Security Audit', results);
+            } catch (error) {
+                showTestResults('Full Security Audit', 'Error: ' + error.message);
+            }
+        }
+        
+        function displayTestResults(testName, results) {
+            let output = `<strong>${testName} - ${results.status}</strong><br><br>`;
+            
+            if (results.details) {
+                results.details.forEach(detail => {
+                    if (detail.category) {
+                        // Full audit format
+                        output += `<div style="margin: 8px 0; padding: 8px; background: var(--surface-2); border-left: 4px solid var(--accent);">`;
+                        output += `<strong>${detail.category}</strong>: ${detail.score}/100<br>`;
+                        output += `${detail.description}`;
+                        output += `</div>`;
+                    } else {
+                        // Regular test format
+                        const color = detail.status === 'PASS' ? '#27ae60' : '#e74c3c';
+                        output += `<div style="margin: 5px 0; padding: 5px; border-left: 3px solid ${color};">`;
+                        output += `<strong>${detail.check || detail.description}</strong><br>`;
+                        output += `${detail.description || ''}`;
+                        output += `</div>`;
+                    }
+                });
+            }
+            
+            output += `<br><small>Test completed at: ${new Date().toLocaleString()}</small>`;
+            
+            const resultDiv = document.getElementById('testResults');
+            const outputDiv = document.getElementById('testOutput');
+            
+            outputDiv.innerHTML = output;
+            resultDiv.style.display = 'block';
+        }
+        
+        function showTestResults(testName, results) {
+            const resultDiv = document.getElementById('testResults');
+            const output = document.getElementById('testOutput');
+            
+            output.innerHTML = `<strong>${testName}</strong><br><br>${results.replace(/\\n/g, '<br>')}`;
+            resultDiv.style.display = 'block';
+        }
+    </script>
+</body>
+</html>

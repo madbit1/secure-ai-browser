@@ -1,0 +1,11 @@
+node_modules/
+dist/
+backend/.venv/
+backend/tor/
+backend/tor-data/
+backend/data/
+secure_vault.json
+*.log
+__pycache__/
+*.pyc
+.electron-test/
