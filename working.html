@@ -277,17 +277,28 @@
         #favDropdown {
             position: fixed; top: 110px; left: 60px; z-index: 10000;
             background: var(--bg); border: 1px solid var(--border);
-            border-radius: 10px; padding: 10px; min-width: 340px; max-width: 480px;
-            max-height: 60vh; overflow-y: auto;
-            box-shadow: 0 10px 30px rgba(0,0,0,.45); display: none;
+            border-radius: 10px; padding: 0; width: 520px; max-width: 90vw;
+            max-height: 70vh; display: none; flex-direction: column;
+            box-shadow: 0 10px 30px rgba(0,0,0,.45); overflow: hidden;
         }
-        #favDropdown.open { display: block; }
-        .favdd-folder { color: var(--accent, #58a6ff); font-size: 12px; font-weight: 600; margin: 10px 4px 4px; }
-        .favdd-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; }
+        #favDropdown.open { display: flex; }
+        .favdd-head { padding: 10px 12px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+        .favdd-head input { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2, var(--bg)); color: var(--text); font-size: 13px; box-sizing: border-box; }
+        .favdd-head .count { color: var(--text-dim); font-size: 11px; margin-top: 4px; }
+        .favdd-body { overflow-y: auto; padding: 4px 8px 10px; }
+        .favdd-folder { color: var(--accent, #58a6ff); font-size: 12px; font-weight: 600; margin: 8px 4px 2px; cursor: pointer; user-select: none; }
+        .favdd-folder::before { content: '▾ '; font-size: 10px; }
+        .favdd-folder.collapsed::before { content: '▸ '; }
+        .favdd-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; }
         .favdd-row:hover { background: var(--border); }
         .favdd-row a { flex: 1; min-width: 0; color: var(--text); text-decoration: none; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .favdd-row .del { color: #f85149; background: none; border: none; cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 4px; }
+        .favdd-row a:hover { text-decoration: underline; }
+        .favdd-row .dom { color: var(--text-dim); font-size: 11px; max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .favdd-row .del { color: #f85149; background: none; border: none; cursor: pointer; font-size: 15px; padding: 2px 7px; border-radius: 4px; opacity: .5; }
+        .favdd-row:hover .del { opacity: 1; }
         .favdd-row .del:hover { background: rgba(248,81,73,.15); }
+        .favdd-foot { border-top: 1px solid var(--border); padding: 8px 12px; text-align: right; }
+        .favdd-foot a { color: var(--accent, #58a6ff); font-size: 12px; cursor: pointer; text-decoration: none; }
         #favAllBtn { background: var(--surface-2, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 
         .fav-item {
@@ -1170,61 +1181,99 @@
             }
         }
         
-        // "▾ All" dropdown: every favorite in a scrollable panel — open or
-        // quick-delete without digging through Settings.
+        // "▾ All" dropdown: searchable bookmarks menu — collapsible folders,
+        // domain shown beside each title, quick delete, link to full manager.
+        let favddCollapsed = new Set();
+        function favHostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+
+        function renderFavDropdown() {
+            const dd = document.getElementById('favDropdown');
+            const q = (dd.querySelector('.favdd-head input')?.value || '').toLowerCase().trim();
+            const body = dd.querySelector('.favdd-body');
+            const counter = dd.querySelector('.favdd-head .count');
+            body.innerHTML = '';
+
+            const shown = favorites.filter(f =>
+                !q || (f.title || '').toLowerCase().includes(q) ||
+                      (f.url || '').toLowerCase().includes(q) ||
+                      (f.folder || '').toLowerCase().includes(q));
+            counter.textContent = `${shown.length} of ${favorites.length}`;
+
+            if (!shown.length) {
+                body.innerHTML = '<div style="color:var(--text-dim);padding:10px;font-size:13px;">' +
+                    (favorites.length ? 'No matches.' : 'No favorites yet') + '</div>';
+                return;
+            }
+            const folders = {};
+            shown.forEach(f => (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f));
+            Object.keys(folders).sort().forEach(name => {
+                const h = document.createElement('div');
+                const collapsed = favddCollapsed.has(name);
+                h.className = 'favdd-folder' + (collapsed ? ' collapsed' : '');
+                h.textContent = `${name} (${folders[name].length})`;
+                h.onclick = () => {
+                    collapsed ? favddCollapsed.delete(name) : favddCollapsed.add(name);
+                    renderFavDropdown();
+                };
+                body.appendChild(h);
+                if (collapsed) return;
+                folders[name].forEach(fav => {
+                    const row = document.createElement('div');
+                    row.className = 'favdd-row';
+                    const a = document.createElement('a');
+                    a.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
+                    a.textContent = fav.title || fav.url;
+                    a.title = fav.url;
+                    a.onclick = e => {
+                        e.preventDefault();
+                        dd.classList.remove('open');
+                        if (/^https?:/i.test(fav.url)) {
+                            fav.visitCount = (fav.visitCount || 0) + 1;
+                            saveFavorites();
+                            window.browserAPI.navigate(fav.url);
+                        }
+                    };
+                    const dom = document.createElement('span');
+                    dom.className = 'dom';
+                    dom.textContent = favHostOf(fav.url);
+                    const del = document.createElement('button');
+                    del.className = 'del';
+                    del.textContent = '×';
+                    del.title = 'Delete';
+                    del.onclick = e => {
+                        e.stopPropagation();
+                        markFavDeleted(fav.url);
+                        favorites.splice(favorites.indexOf(fav), 1);
+                        saveFavorites();
+                        updateFavoritesList();
+                        renderFavDropdown();
+                        showFavoriteNotification(`Removed "${fav.title}"`);
+                    };
+                    row.appendChild(a);
+                    row.appendChild(dom);
+                    row.appendChild(del);
+                    body.appendChild(row);
+                });
+            });
+        }
+
         function toggleFavDropdown() {
             const dd = document.getElementById('favDropdown');
             if (dd.classList.contains('open')) { dd.classList.remove('open'); return; }
             const bar = document.getElementById('favoritesBar').getBoundingClientRect();
             dd.style.top = (bar.bottom + 4) + 'px';
-            dd.innerHTML = '';
-            if (!favorites.length) {
-                dd.innerHTML = '<div style="color:var(--text-dim);padding:8px;font-size:13px;">No favorites yet</div>';
-            } else {
-                const folders = {};
-                favorites.forEach(f => (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f));
-                Object.keys(folders).sort().forEach(name => {
-                    const h = document.createElement('div');
-                    h.className = 'favdd-folder';
-                    h.textContent = `${name} (${folders[name].length})`;
-                    dd.appendChild(h);
-                    folders[name].forEach(fav => {
-                        const row = document.createElement('div');
-                        row.className = 'favdd-row';
-                        const a = document.createElement('a');
-                        a.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
-                        a.textContent = fav.title || fav.url;
-                        a.title = fav.url;
-                        a.onclick = e => {
-                            e.preventDefault();
-                            dd.classList.remove('open');
-                            if (/^https?:/i.test(fav.url)) {
-                                fav.visitCount = (fav.visitCount || 0) + 1;
-                                saveFavorites();
-                                window.browserAPI.navigate(fav.url);
-                            }
-                        };
-                        const del = document.createElement('button');
-                        del.className = 'del';
-                        del.textContent = '×';
-                        del.title = 'Delete';
-                        del.onclick = e => {
-                            e.stopPropagation();
-                            markFavDeleted(fav.url);
-                            favorites.splice(favorites.indexOf(fav), 1);
-                            saveFavorites();
-                            updateFavoritesList();
-                            dd.classList.remove('open');
-                            toggleFavDropdown(); // rebuild
-                            showFavoriteNotification(`Removed "${fav.title}"`);
-                        };
-                        row.appendChild(a);
-                        row.appendChild(del);
-                        dd.appendChild(row);
-                    });
-                });
-            }
+            dd.innerHTML =
+                '<div class="favdd-head"><input placeholder="Search favorites…"><div class="count"></div></div>' +
+                '<div class="favdd-body"></div>' +
+                '<div class="favdd-foot"><a id="favddManage">Manage all in Settings →</a></div>';
+            dd.querySelector('.favdd-head input').oninput = renderFavDropdown;
+            dd.querySelector('#favddManage').onclick = () => {
+                dd.classList.remove('open');
+                showFavoritesManager();
+            };
+            renderFavDropdown();
             dd.classList.add('open');
+            setTimeout(() => dd.querySelector('.favdd-head input').focus(), 50);
             setTimeout(() => document.addEventListener('click', function close(e) {
                 if (!dd.contains(e.target) && e.target.id !== 'favAllBtn') {
                     dd.classList.remove('open');
