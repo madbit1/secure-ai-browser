@@ -693,6 +693,13 @@
             showFavoriteNotification(ev.message || 'Security event');
         });
 
+        // Ctrl+L from any view focuses the address bar
+        window.browserAPI.onFocusUrl && window.browserAPI.onFocusUrl(() => {
+            const input = document.getElementById('urlInput');
+            input.focus();
+            input.select();
+        });
+
         // --- Site safety sheet -------------------------------------------------
         function currentHost() {
             try { return new URL(document.getElementById('urlInput').value).hostname.toLowerCase(); }

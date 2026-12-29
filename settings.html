@@ -334,6 +334,31 @@
                 </div>
 
                 <div class="setting-group">
+                    <h3>⌨️ Controls & Input</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Keyboard Shortcuts</div>
+                            <div class="setting-description">Ctrl+T new tab · Ctrl+W close tab · Ctrl+L address bar · Ctrl+R reload · Ctrl+F find favorites</div>
+                        </div>
+                        <div class="toggle" id="togShortcuts" onclick="toggleAppFeature(this, 'shortcuts')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Context Menu (Copy/Paste)</div>
+                            <div class="setting-description">Right-click menu: cut, copy, paste, select all, open link in tab, copy link</div>
+                        </div>
+                        <div class="toggle" id="togContextMenu" onclick="toggleAppFeature(this, 'contextMenu')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Developer Mode</div>
+                            <div class="setting-description">Enables F12 / Ctrl+Shift+I DevTools and the Inspect menu item</div>
+                        </div>
+                        <div class="toggle" id="togDevMode" onclick="toggleAppFeature(this, 'devMode')"></div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
                     <h3>🧰 Toolbar Buttons</h3>
                     <div class="setting-item">
                         <div>
@@ -1971,6 +1996,30 @@
             });
         }
         initToolbarConfig();
+
+        // --- Controls & Input (persisted in userData via main) ---
+        async function toggleAppFeature(toggle, key) {
+            toggle.classList.toggle('active');
+            const on = toggle.classList.contains('active');
+            if (window.browserAPI && window.browserAPI.appSetSetting) {
+                await window.browserAPI.appSetSetting(key, on);
+            }
+            showNotification(
+                { devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu' }[key] +
+                (on ? ' enabled' : ' disabled'), 'info');
+        }
+
+        async function loadAppFeatures() {
+            const api = window.browserAPI;
+            if (!api || !api.appGetSettings) return;
+            const s = await api.appGetSettings();
+            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu' };
+            for (const [key, id] of Object.entries(map)) {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle('active', !!s[key]);
+            }
+        }
+        loadAppFeatures();
 
         // --- Local AI (Ollama) ---
         async function refreshAIStatus() {

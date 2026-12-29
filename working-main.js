@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor, Menu, MenuItem } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -32,6 +32,83 @@ let lastExitIp = null;
 let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
 const navApproved = new Set();       // URLs already cleared by the threat gate
 
+// --- App settings (dev tools, shortcuts, context menu) — persisted ---
+const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
+let appSettings = { devMode: false, shortcuts: true, contextMenu: true };
+
+function loadAppSettings() {
+  try {
+    const d = JSON.parse(fs.readFileSync(appSettingsPath(), 'utf8'));
+    appSettings = { ...appSettings, ...d };
+  } catch (e) { /* defaults */ }
+}
+
+function saveAppSettings() {
+  fs.mkdirSync(path.dirname(appSettingsPath()), { recursive: true });
+  fs.writeFileSync(appSettingsPath(), JSON.stringify(appSettings, null, 2));
+}
+
+ipcMain.handle('app:get-settings', () => appSettings);
+ipcMain.handle('app:set-setting', (_e, { key, value }) => {
+  if (key in appSettings) {
+    appSettings[key] = !!value;
+    saveAppSettings();
+  }
+  return appSettings;
+});
+
+// Keyboard shortcuts + context menu for a given webContents (tab views and
+// the chrome window itself). Both are gated by the persisted settings.
+function attachInputHandlers(wc) {
+  wc.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return;
+    const ctrl = input.control || input.meta;
+    const key = (input.key || '').toLowerCase();
+
+    if (appSettings.devMode &&
+        (key === 'f12' || (ctrl && input.shift && ['i', 'j'].includes(key)))) {
+      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' });
+      e.preventDefault();
+      return;
+    }
+
+    if (!appSettings.shortcuts || !ctrl) return;
+    if (key === 't') { createTab(); e.preventDefault(); }
+    else if (key === 'w') { if (activeTabIndex >= 0) closeTab(activeTabIndex); e.preventDefault(); }
+    else if (key === 'l') { mainWindow.webContents.send('focus-url'); e.preventDefault(); }
+    else if (key === 'r') { wc.reload(); e.preventDefault(); }
+    else if (key === 'f') { mainWindow.webContents.send('focus-favorites-search'); e.preventDefault(); }
+  });
+
+  wc.on('context-menu', (_e, params) => {
+    if (!appSettings.contextMenu) return;
+    const menu = new Menu();
+    if (params.isEditable) {
+      menu.append(new MenuItem({ label: 'Cut', role: 'cut', enabled: params.editFlags.canCut }));
+      menu.append(new MenuItem({ label: 'Copy', role: 'copy', enabled: params.editFlags.canCopy }));
+      menu.append(new MenuItem({ label: 'Paste', role: 'paste', enabled: params.editFlags.canPaste }));
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({ label: 'Select All', role: 'selectAll' }));
+      menu.append(new MenuItem({ type: 'separator' }));
+    } else if (params.selectionText && params.selectionText.trim()) {
+      menu.append(new MenuItem({ label: 'Copy', role: 'copy' }));
+      menu.append(new MenuItem({ type: 'separator' }));
+    }
+    if (params.linkURL) {
+      menu.append(new MenuItem({ label: 'Open link in new tab', click: () => createTab(params.linkURL) }));
+      menu.append(new MenuItem({ label: 'Copy link', click: () => require('electron').clipboard.writeText(params.linkURL) }));
+      menu.append(new MenuItem({ type: 'separator' }));
+    }
+    menu.append(new MenuItem({ label: 'Back', enabled: wc.canGoBack(), click: () => wc.goBack() }));
+    menu.append(new MenuItem({ label: 'Forward', enabled: wc.canGoForward(), click: () => wc.goForward() }));
+    menu.append(new MenuItem({ label: 'Reload', click: () => wc.reload() }));
+    if (appSettings.devMode) {
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({ label: 'Inspect', click: () => wc.inspectElement(params.x, params.y) }));
+    }
+    if (menu.items.length) menu.popup({ window: wc });
+  });
+}
 // User trust list: hosts the user explicitly proceeded to. Trust is NOT
 // a scan bypass — trusted sites are still analyzed on every visit; it
 // only downgrades a flagged verdict from interstitial to a warning toast.
@@ -126,6 +203,7 @@ function createWindow() {
   });
 
   mainWindow.loadFile('working.html');
+  attachInputHandlers(mainWindow.webContents);
   
   // Force cache clearing
   mainWindow.webContents.once('did-finish-load', () => {
@@ -161,6 +239,7 @@ function layoutActiveView() {
 
 function createTab(url = 'https://google.com') {
   const view = new BrowserView({
+
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -174,6 +253,8 @@ function createTab(url = 'https://google.com') {
           })
     }
   });
+
+  attachInputHandlers(view.webContents);
 
   // Handle downloads
   view.webContents.session.on('will-download', (event, item) => {
@@ -1898,6 +1979,7 @@ async function setupAdvancedPrivacyProtection() {
 app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
+  loadAppSettings();
   loadExtensions();
   ollamaProbe();
   startSecurityScheduler();

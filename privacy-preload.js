@@ -211,7 +211,7 @@ const script = `(function () {
   // --- UA Client Hints (JS side): report Google Chrome, not Chromium/
   // Electron — sites gate features (e.g. passkeys) on this ---
   try {
-    const major = (navigator.userAgent.match(/Chrome\/(\d+)/) || [0, '126'])[1];
+    const major = (navigator.userAgent.match(/Chrome.([0-9]+)/) || [0, '126'])[1];
     const brands = [
       { brand: 'Not_A Brand', version: '8' },
       { brand: 'Chromium', version: major },
