@@ -1280,6 +1280,10 @@ ipcMain.handle('clear-data', async (_e, what = 'all') => {
 // --- Local AI via Ollama --------------------------------------------------
 // Privacy property that matters: all inference is local — page content sent
 // to 127.0.0.1:11434 never leaves the machine. No cloud API, no keys.
+// Never let a stray error kill the browser — log it and keep running.
+process.on('uncaughtException', e => console.error('uncaughtException:', e));
+process.on('unhandledRejection', e => console.error('unhandledRejection:', e));
+
 const OLLAMA_URL = 'http://127.0.0.1:11434';
 let aiEnabled = true;
 let aiModel = 'llama3.2:1b';
@@ -1320,7 +1324,9 @@ async function aiClassifySite(url, contentSample) {
   try {
     const res = await axios.post(`${OLLAMA_URL}/api/generate`, {
       model: aiModel, prompt, stream: false, format: 'json',
-      options: { num_predict: 150, temperature: 0 }
+      // num_ctx bounded: unbounded context allocation is the known
+      // llama-server OOM/0xc0000409 crash on constrained machines.
+      options: { num_predict: 150, num_ctx: 2048, temperature: 0 }
     }, { timeout: 20000 });
     const verdict = JSON.parse(res.data.response || '{}');
     return {
@@ -1338,9 +1344,14 @@ async function aiClassifySite(url, contentSample) {
 // Post-load AI enrichment: heuristics gate navigation (fast); the model
 // then reviews a content sample and can ESCALATE a clean verdict to a
 // warning — it never downgrades a heuristic block.
+// One inference at a time: rapid navigation would otherwise queue
+// requests on Ollama and pile up while pages churn.
+let aiEnrichBusy = false;
 async function aiEnrichScan(url, webContents) {
-  if (!aiEnabled || !ollamaState.running) return;
+  if (!aiEnabled || !ollamaState.running || aiEnrichBusy) return;
+  aiEnrichBusy = true;
   try {
+    if (webContents.isDestroyed() || !/^https?:/i.test(webContents.getURL() || '')) return;
     const sample = await webContents.executeJavaScript(
       `(document.title + '\\n' + (document.body ? document.body.innerText.slice(0, 2000) : ''))`
     );
@@ -1372,6 +1383,7 @@ async function aiEnrichScan(url, webContents) {
       });
     }
   } catch (e) { /* AI is advisory — never break navigation */ }
+  finally { aiEnrichBusy = false; }
 }
 
 ipcMain.handle('ai:status', async () => ({ ...(await ollamaProbe()), enabled: aiEnabled, model: aiModel }));
@@ -1662,10 +1674,14 @@ async function scanWebsiteForThreats(url, webContents) {
   if (!threatDetector || !/^https?:/i.test(url)) return;
   
   try {
-    // Get page content for analysis
-    const content = await webContents.executeJavaScript(`document.documentElement.outerHTML`);
+    // Bounded extraction: full outerHTML on heavy pages is tens of MB —
+    // copying it into main on every nav risks OOM/freeze. 300KB of source
+    // covers every marker the analyzer looks for.
+    const content = await webContents.executeJavaScript(
+      `document.documentElement.outerHTML.slice(0, 300000)`
+    );
     const scripts = await webContents.executeJavaScript(`
-      Array.from(document.scripts).map(script => script.innerHTML || script.src)
+      Array.from(document.scripts).slice(0, 60).map(s => (s.innerHTML || s.src || '').slice(0, 60000))
     `);
     
     const analysis = await threatDetector.analyzeWebsite(url, content, scripts);
@@ -2180,7 +2196,7 @@ function hardenSession(ses) {
   // Block dangerous permissions
   ses.setPermissionRequestHandler((webContents, permission, callback) => {
     // Block potentially dangerous permissions
-    const dangerousPermissions = ['camera', 'microphone', 'geolocation', 'notifications'];
+    const dangerousPermissions = ['camera', 'microphone', 'geolocation', 'notifications', 'media'];
     
     if (dangerousPermissions.includes(permission)) {
       callback(false);

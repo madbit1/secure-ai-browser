@@ -202,34 +202,15 @@ class SmartCookieHandler {
     }
 
     /**
-     * Enhanced IP protection through multiple layers
+     * Enhanced IP protection — permission policy is owned by
+     * hardenSession() in working-main.js. A second
+     * setPermissionRequestHandler here would REPLACE it — and the
+     * previous version double-invoked the callback for
+     * media/camera/mic/geo requests, which throws "One-time callback
+     * was called more than once" and killed the app.
      */
-    async enhanceIpProtection(session) {
-        try {
-            // Light IP protection - don't set proxy by default as it can break functionality
-            // Users can enable Tor proxy manually in settings if needed
-            
-            // Block WebRTC IP leaks (but allow essential functionality)
-            session.setPermissionRequestHandler((webContents, permission, callback) => {
-                if (permission === 'media') {
-                    // Ask user instead of blocking automatically
-                    callback(false); // Still block for privacy, but less aggressive
-                }
-                if (permission === 'geolocation') {
-                    callback(false); // Block geolocation for privacy
-                }
-                if (['camera', 'microphone'].includes(permission)) {
-                    callback(false); // Block to prevent IP leaks
-                } else {
-                    callback(true); // Allow other permissions
-                }
-            });
-
-            return { success: true, ipProtectionLevel: 'BALANCED' };
-        } catch (error) {
-            console.error('IP protection enhancement error:', error);
-            return { error: error.message };
-        }
+    async enhanceIpProtection(_session) {
+        return { success: true, ipProtectionLevel: 'BALANCED' };
     }
 
     /**
