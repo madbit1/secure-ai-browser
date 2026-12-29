@@ -66,6 +66,21 @@
 
         /* Nothing may vanish when the window shrinks: url bar shrinks to a
            floor then the row wraps; tabs scroll horizontally. */
+        /* IP/health dot next to the Tor status — green = anonymous &
+           verified, red = exposed/failing, dim = Tor off by choice */
+        .ip-dot {
+            display: inline-block;
+            width: 9px; height: 9px;
+            border-radius: 50%;
+            background: var(--text-dim);
+            margin-left: 5px;
+            vertical-align: middle;
+        }
+        .ip-dot.ok { background: #3fb950; box-shadow: 0 0 6px rgba(63,185,80,.8); }
+        .ip-dot.bad { background: #f85149; box-shadow: 0 0 6px rgba(248,81,73,.8); }
+        .ip-dot.pulse { animation: ipPulse .7s ease; }
+        @keyframes ipPulse { 0% { transform: scale(1.9); } 100% { transform: scale(1); } }
+
         #toolbar .status {
             min-width: 0;
             overflow: hidden;
@@ -440,7 +455,7 @@
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
         <button data-tb="go" onclick="navigate()" title="Navigate to address">Go</button>
         <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+ Tab</button>
-        <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span></span>
+        <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span><span id="ipDot" class="ip-dot"></span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
         <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍 Scan</button>
         <button data-tb="torcheck" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅 Check</button>
@@ -863,12 +878,29 @@
 
         // Live Tor status + always-visible current IP in the toolbar
         let torActive = false;
+        // Health dot: green while Tor is verified, red on failure/exposed,
+        // dim when the user turned Tor off themselves.
+        function setIpDot(state, tip) {
+            const d = document.getElementById('ipDot');
+            if (!d) return;
+            d.className = 'ip-dot' + (state ? ' ' + state : '');
+            if (tip !== undefined) d.title = tip;
+        }
+        function pulseIpDot(tip) {
+            const d = document.getElementById('ipDot');
+            if (!d) return;
+            d.classList.remove('pulse');
+            void d.offsetWidth; // restart the animation
+            d.classList.add('pulse');
+            if (tip !== undefined) d.title = tip;
+        }
         function updateTorStatus(enabled, ip) {
             torActive = !!enabled;
             const el = document.getElementById('torStatus');
             const btn = document.getElementById('torToggleBtn');
             if (!el) return;
             el.textContent = enabled ? (ip ? '🧅 ' + ip : 'Connecting…') : 'Off';
+            setIpDot(enabled ? 'ok' : '', enabled ? 'Anonymous — current Tor exit IP' : 'Tor off — your real IP is in use');
             el.style.color = enabled ? '#3fb950' : '#f85149';
             el.style.fontWeight = 'bold';
             el.title = enabled ? 'Current Tor exit IP' : 'Tor off — your real IP is exposed';
@@ -888,14 +920,18 @@
                 }
             } catch (e) { /* offline */ }
         }
+        // Only the FIRST identity/IP confirmation gets a toast — later
+        // rotations just pulse the dot so it's not a constant notification.
+        let ipNotifiedOnce = false;
         if (window.browserAPI.onTorStatusChanged) {
             window.browserAPI.onTorStatusChanged(s => {
                 updateTorStatus(s.enabled, s.ip);
-                if (s.rotated && typeof showFavoriteNotification === 'function') {
-                    showFavoriteNotification('🧅 New Tor identity: ' + (s.ip || 'unknown'));
-                }
-                if (s.drifted && typeof showFavoriteNotification === 'function') {
-                    showFavoriteNotification('🧅 Tor exit changed to ' + (s.ip || 'unknown') + ' (circuit rotated)');
+                if (s.rotated || s.drifted) {
+                    pulseIpDot('IP changed: ' + (s.ip || 'unknown'));
+                    if (!ipNotifiedOnce && typeof showFavoriteNotification === 'function') {
+                        ipNotifiedOnce = true;
+                        showFavoriteNotification('🧅 Tor identity active: ' + (s.ip || 'unknown') + ' — later changes just pulse the dot');
+                    }
                 }
                 if (!s.enabled) showDirectIp();
             });
@@ -905,10 +941,12 @@
                 const el = document.getElementById('torStatus');
                 if (s.active) {
                     if (el) { el.textContent = 'KILL SWITCH'; el.style.color = '#f85149'; }
+                    setIpDot('bad', 'Kill switch active — Tor could not be verified, traffic blocked');
                     if (typeof showFavoriteNotification === 'function') {
                         showFavoriteNotification('🚫 Kill switch: all traffic blocked — Tor could not be verified (' + (s.reason || '') + ')');
                     }
                 } else {
+                    setIpDot('ok', 'Tor verified — traffic resumed');
                     if (typeof showFavoriteNotification === 'function') {
                         showFavoriteNotification('✅ Tor verified — traffic resumed');
                     }
