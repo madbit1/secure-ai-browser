@@ -814,7 +814,7 @@
             
             dialog.innerHTML = `
                 <div style="background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 20px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); min-width: 400px;">
-                    <h3 style="margin: 0 0 15px 0;">🔑 Add Password</h3>
+                    <h3 style="margin: 0 0 15px 0;">🔑 Add Password <span onclick="topmostDialog(this).remove()" style="float:right;cursor:pointer;font-size:18px;color:var(--text-dim);line-height:1;" title="Close">&times;</span></h3>
                     <div style="margin-bottom: 10px;">
                         <label style="display: block; margin-bottom: 5px;">Title:</label>
                         <input type="text" id="pwTitle" placeholder="Website or service name" style="width: 100%; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-sizing: border-box;">
@@ -836,7 +836,7 @@
                         </div>
                     </div>
                     <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                        <button onclick="this.closest('div').closest('div').remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Cancel</button>
+                        <button onclick="topmostDialog(this).remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Cancel</button>
                         <button onclick="saveNewPassword(this)" style="padding: 8px 16px; background: var(--success); color: #0d1117; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">Save Password</button>
                     </div>
                 </div>
@@ -887,7 +887,7 @@
             await loadPasswordList();
             updateVaultStats();
 
-            button.closest('div').closest('div').remove();
+            topmostDialog(button).remove();
             showNotification(`Password for ${title} saved successfully!`, 'success');
         }
 
@@ -911,7 +911,7 @@
             
             dialog.innerHTML = `
                 <div style="background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 20px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); min-width: 400px;">
-                    <h3 style="margin: 0 0 15px 0;">🎲 Password Generator</h3>
+                    <h3 style="margin: 0 0 15px 0;">🎲 Password Generator <span onclick="topmostDialog(this).remove()" style="float:right;cursor:pointer;font-size:18px;color:var(--text-dim);line-height:1;" title="Close">&times;</span></h3>
                     <div style="margin-bottom: 15px;">
                         <label style="display: block; margin-bottom: 5px;">Length: <span id="lengthValue">16</span></label>
                         <input type="range" id="lengthSlider" min="8" max="32" value="16" style="width: 100%;" oninput="document.getElementById('lengthValue').textContent = this.value">
@@ -924,7 +924,7 @@
                         <button onclick="copyToClipboard(document.getElementById('generatedPassword').value)" style="padding: 8px 16px; background: var(--success); color: #0d1117; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">Copy</button>
                     </div>
                     <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                        <button onclick="this.closest('div').closest('div').remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Close</button>
+                        <button onclick="topmostDialog(this).remove()" style="padding: 8px 16px; background: var(--border); color: var(--text); border: none; border-radius: 6px; cursor: pointer;">Close</button>
                     </div>
                 </div>
             `;
@@ -1145,6 +1145,15 @@
             overlay.appendChild(box);
             document.body.appendChild(overlay);
             return overlay;
+        }
+
+        // Walk to the topmost element (the overlay) — dialogs here nest
+        // button -> row -> box -> overlay, and removing only the box leaves
+        // the dim backdrop covering the page.
+        function topmostDialog(el) {
+            let node = el;
+            while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
+            return node;
         }
 
         function uiAlert(message) { showModal('Notice', escapeHtml(message)); }

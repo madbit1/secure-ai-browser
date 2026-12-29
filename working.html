@@ -627,15 +627,21 @@
             return folders.map(folder => `<option value="${folder}">${folder}</option>`).join('');
         }
         
+        function topmostDialog(el) {
+            let node = el;
+            while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
+            return node;
+        }
+
         function closeFavDialog(btn) {
-            btn.closest('div').closest('div').remove();
+            topmostDialog(btn).remove();
             if (window.browserAPI && window.browserAPI.setChromeOverlay) {
                 window.browserAPI.setChromeOverlay(false);
             }
         }
 
         function saveFavoriteFromDialog(button) {
-            const dialog = button.closest('div').closest('div');
+            const dialog = topmostDialog(button);
             const title = document.getElementById('favTitle').value;
             const folderSelect = document.getElementById('favFolder');
             const tags = document.getElementById('favTags').value;
