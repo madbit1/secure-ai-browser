@@ -961,6 +961,7 @@
                             <b>Ctrl+Shift+Tab</b> previous tab · <b>Ctrl+1–9</b> jump to tab ·
                             <b>Ctrl+Shift+T</b> reopen closed tab · <b>Ctrl+L</b> focus address bar ·
                             <b>Ctrl+R</b> reload · <b>Ctrl+F</b> favorites search ·
+                            <b>Ctrl+K</b> quick launcher — pinned &amp; most-visited favorites, type to jump ·
                             <b>Ctrl +/-/0</b> zoom in / out / reset.<br>
                             <b>F12</b> or <b>Ctrl+Shift+I</b> dev tools (only when Dev Mode is on — Settings → General).
                             All shortcuts can be disabled under Settings → General → Controls &amp; Input.
@@ -977,6 +978,7 @@
                             <b>Right-click anywhere:</b> Back / Forward / Reload (+ Inspect in Dev Mode).<br>
                             <b>Right-click a pinned tab:</b> unpin it.<br>
                             <b>Right-click the + Tab button:</b> container tab menu.<br>
+                            <b>Right-click a favorite in the bar:</b> open in new tab / copy link / delete.<br>
                             The whole context menu can be turned off in Settings → General → Controls &amp; Input.
                         </div>
                     </div>
@@ -1004,9 +1006,10 @@
                         <div class="setting-description" style="line-height:1.7;">
                             <b>The 🛡 badge</b> in the toolbar opens the safety sheet for the current site — encryption,
                             Tor status, what our checks found, and the honest limits.<br>
-                            <b>Warning page:</b> a blocked/risky site shows Leave or "Trust &amp; proceed". Trust adds the
-                            site to <b>your trust list</b> (Settings → Security) — it still gets scanned every visit; trust
-                            is not a bypass.<br>
+                            <b>Warning page:</b> a blocked/risky site offers three exits — <b>Leave</b>,
+                            <b>Proceed once</b> (this visit only, warned again next time), or <b>Trust &amp; proceed</b>
+                            which adds the site to <b>your trust list</b> (Settings → Security) — it still gets scanned
+                            every visit; trust is not a bypass.<br>
                             <b>Voting:</b> the 👍/👎 in the safety sheet records whether you feel safe — it helps flag
                             sites the checks missed.<br>
                             <b>🤖 AI warnings:</b> a red AI banner means the local model flagged the page after it loaded —
@@ -1035,11 +1038,19 @@
                     <h3>⭐ Favorites & productivity</h3>
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
                         <div class="setting-description" style="line-height:1.8;">
-                            <b>Save:</b> ☆ star or 📚 Bookmark button → pick a folder + tags.<br>
+                            <b>Save / remove:</b> the ★ star — click once to add, click again to remove instantly.
+                            On a saved page the star opens the favorite for editing instead of duplicating it.<br>
                             <b>Favorites bar:</b> Settings → General → Show Favorites Bar — the search box is always
                             visible there for big lists.<br>
+                            <b>▾ All menu:</b> searchable bookmarks menu — folders collapse, ⭐ pin/unpin per row,
+                            hover × to delete.<br>
+                            <b>⭐ Pinning:</b> pinned favorites get their own group at the front of the bar and top
+                            the quick launcher.<br>
+                            <b>⚡ Quick launcher (Ctrl+K):</b> opens pinned + most-visited favorites; type a few
+                            letters to jump anywhere — Enter opens, ↑↓ picks, Esc closes.<br>
                             <b>Manage:</b> Settings → Favorites — search, folder filter, sort, import (Chrome/Edge/Brave/
-                            Opera or an HTML file — Firefox: export HTML first), export.<br>
+                            Opera or an HTML file — Firefox: export HTML first), export. <b>Sync Now</b> pulls new
+                            bookmarks one-way; things you deleted here stay deleted.<br>
                             <b>📖 Reader mode:</b> clean article view on text pages — click again or ✕ to exit.<br>
                             <b>🗑️ Clear data:</b> Settings → Security → Private Data — cache / cookies / site data / all.<br>
                             <b>Session restore:</b> your tabs are saved on quit and restored on launch automatically.

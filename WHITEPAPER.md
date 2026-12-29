@@ -43,7 +43,7 @@ It is a security tool first and a general browser second. This document describe
 
 Every `http(s)` navigation is intercepted **before page bytes load**:
 
-1. `will-navigate` → blocklist suffix lookup (Set-based, O(labels)) → instant block for known-bad hosts → friendly interstitial (Leave / Trust & proceed).
+1. `will-navigate` → blocklist suffix lookup (Set-based, O(labels)) → instant block for known-bad hosts → friendly interstitial (Leave / Proceed once / Trust & proceed).
 2. Heuristic analysis (domain reputation, suspicious TLDs, content/script patterns) → warning levels.
 3. Post-load, the **local AI** (Ollama, `llama3.2` family default) classifies a bounded page sample. It can *escalate* a clean verdict to a warning banner — by design it can never weaken a block.
 
