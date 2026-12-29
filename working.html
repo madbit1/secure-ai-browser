@@ -444,8 +444,10 @@
 
         async function toggleReader() {
             const r = await window.browserAPI.readerToggle();
-            if (r && !r.ok) uiAlert(r.error || 'Reader unavailable');
-            else if (r && r.state === 'nocontent') uiAlert('No article content found on this page.');
+            if (!r) { uiAlert('Reader unavailable'); return; }
+            if (!r.ok) uiAlert('Reader error: ' + (r.error || 'unknown'));
+            else if (r.state === 'nocontent')
+                uiAlert('No readable article found — reader works on pages with real text content (articles, docs, posts).');
         }
         
         function openSettings() {

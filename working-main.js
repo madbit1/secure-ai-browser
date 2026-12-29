@@ -581,24 +581,33 @@ ipcMain.handle('containers:list', () => CONTAINER_DEFS);
 const READER_JS = `(() => {
   const existing = document.getElementById('sec-reader');
   if (existing) { existing.remove(); return 'closed'; }
+  if (!document.body) return 'nocontent';
+  // textContent everywhere: innerText is layout-dependent and unreliable
+  // on cloned/detached nodes — it was the reason every page returned
+  // 'nocontent'.
+  const text = el => (el && el.textContent || '').replace(/\\s+/g, ' ').trim();
   const clean = document.body.cloneNode(true);
   clean.querySelectorAll('script,style,noscript,iframe,svg,form,nav,aside,footer,header,select,button,input,' +
     '[role="banner"],[role="navigation"],[role="complementary"],.ad,.ads,.sidebar,.comments,#comments')
     .forEach(n => n.remove());
   let best = clean.querySelector('article') || clean.querySelector('main');
-  if (!best || (best.innerText || '').length < 400) {
+  if (!best || text(best).length < 400) {
     let top = null, topScore = 0;
     clean.querySelectorAll('div,section,td').forEach(el => {
       let score = 0;
-      el.querySelectorAll(':scope > p, :scope > div > p').forEach(p => {
-        const t = (p.innerText || '').trim();
+      el.querySelectorAll('p').forEach(p => {
+        const t = text(p);
         if (t.length > 40) score += Math.min(t.length, 500);
       });
       if (score > topScore) { topScore = score; top = el; }
     });
-    if (top && topScore > (best ? (best.innerText || '').length : 0)) best = top;
+    if (top && topScore > (best ? text(best).length : 0)) best = top;
   }
-  if (!best || (best.innerText || '').trim().length < 200) return 'nocontent';
+  // Last resort: the body itself, if it has enough prose
+  if (!best || text(best).trim().length < 200) {
+    best = text(clean).length >= 300 ? clean : null;
+  }
+  if (!best) return 'nocontent';
   const title = document.title || '';
   const overlay = document.createElement('div');
   overlay.id = 'sec-reader';
@@ -607,10 +616,16 @@ const READER_JS = `(() => {
   content.appendChild(h);
   best.querySelectorAll('p,h2,h3,blockquote,ul,ol,pre,figure,img').forEach(n => {
     if (n.tagName === 'IMG' && !n.src) return;
-    const txt = (n.innerText || '').trim();
+    const txt = text(n);
     if (n.tagName !== 'IMG' && txt.length < 2) return;
     content.appendChild(n.cloneNode(true));
   });
+  // If nothing survived the filter, just take the raw text
+  if (!content.querySelector('p,h2,h3,blockquote,ul,ol,pre,figure,img')) {
+    const p = document.createElement('p');
+    p.textContent = text(best).slice(0, 20000);
+    content.appendChild(p);
+  }
   const style = document.createElement('style');
   style.textContent = '#sec-reader{position:fixed;inset:0;z-index:2147483647;background:#f7f5ef;color:#1a1a1a;' +
     'overflow-y:auto;font:18px/1.75 Georgia,serif;padding:48px 20px;}' +
