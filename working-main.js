@@ -11,6 +11,9 @@ const SmartCookieHandler = require('./smart-cookie-handler.js');
 // Prevent WebRTC from using non-proxied UDP, which would leak the real IP
 // even when a SOCKS proxy is configured.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+// Disable Chromium's translate popup — it fires when page language
+// differs from UI locale (common under Tor, where exits are foreign)
+app.commandLine.appendSwitch('disable-features', 'Translate,TranslateUI');
 
 const BACKEND_URL = 'http://127.0.0.1:5005';
 const TOR_SOCKS = '127.0.0.1:9050';

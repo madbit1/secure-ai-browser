@@ -122,6 +122,7 @@ const script = `(function () {
       hardwareConcurrency: 8,
       deviceMemory: 8,
       platform: 'Win32',
+      language: 'en-US',
       languages: Object.freeze(['en-US', 'en'])
     };
     for (const [key, value] of Object.entries(navPatches)) {
@@ -192,8 +193,19 @@ const script = `(function () {
     Intl.DateTimeFormat.prototype.resolvedOptions = function () {
       const o = origResolved.call(this);
       o.timeZone = 'UTC';
+      o.locale = 'en-US';
       return o;
     };
+    // Other Intl surfaces leak the real locale too
+    for (const intlCtor of [Intl.NumberFormat, Intl.Collator]) {
+      if (!intlCtor) continue;
+      const orig = intlCtor.prototype.resolvedOptions;
+      intlCtor.prototype.resolvedOptions = function () {
+        const o = orig.call(this);
+        o.locale = 'en-US';
+        return o;
+      };
+    }
   } catch (e) { /* timezone spoof unavailable */ }
 
   // --- Window size: letterbox to 100px buckets (Tor Browser style) ---
