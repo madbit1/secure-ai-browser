@@ -1204,6 +1204,87 @@ ipcMain.handle('ext:remove', (_e, id) => {
   return { ok: true };
 });
 
+// --- Chrome-style extensions (unpacked Manifest V3) ----------------------
+// The Chrome Web Store only serves extensions to Chrome itself — there is no
+// legitimate way to plug into it. What Electron DOES support is
+// session.loadExtension(): any unpacked MV3 extension folder (e.g. a GitHub
+// checkout, or a CRX renamed to .zip and extracted). Content scripts and
+// service workers run; UI surfaces we don't have (toolbar popups, side
+// panels) simply don't appear.
+//
+// Extensions are loaded into the default session AND every container
+// session — a container without the extensions would behave differently
+// than the rest of the browser.
+const chromeExtStorePath = () => path.join(app.getPath('userData'), 'chrome-extensions.json');
+let chromeExtensions = []; // [{id, path, name, version}]
+
+function loadChromeExtStore() {
+  try {
+    chromeExtensions = JSON.parse(fs.readFileSync(chromeExtStorePath(), 'utf8'));
+    if (!Array.isArray(chromeExtensions)) chromeExtensions = [];
+  } catch (e) { chromeExtensions = []; }
+}
+
+function saveChromeExtStore() {
+  try {
+    fs.writeFileSync(chromeExtStorePath(), JSON.stringify(chromeExtensions, null, 2));
+  } catch (e) { /* best effort */ }
+}
+
+async function loadChromeExtensionsInto(ses) {
+  for (const stored of chromeExtensions) {
+    try {
+      const ext = await ses.loadExtension(stored.path, { allowFileAccess: true });
+      stored.id = ext.id; // refresh — id is derived from the manifest key
+      stored.name = ext.name || stored.name;
+      stored.version = ext.version || stored.version;
+    } catch (e) {
+      // already loaded into this session, or path gone — skip silently
+      if (!fs.existsSync(stored.path)) stored.missing = true;
+    }
+  }
+}
+
+ipcMain.handle('ext:loadUnpacked', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select an unpacked extension folder (must contain manifest.json)',
+    properties: ['openDirectory']
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, error: 'cancelled' };
+  const dir = r.filePaths[0];
+  if (!fs.existsSync(path.join(dir, 'manifest.json'))) {
+    return { ok: false, error: 'No manifest.json in that folder — pick the extension\'s root directory' };
+  }
+  if (chromeExtensions.some(x => path.resolve(x.path) === path.resolve(dir))) {
+    return { ok: false, error: 'That extension folder is already loaded' };
+  }
+  try {
+    const ext = await session.defaultSession.loadExtension(dir, { allowFileAccess: true });
+    for (const ses of containerSessions.values()) {
+      try { await ses.loadExtension(dir, { allowFileAccess: true }); } catch (e) { /* per-session */ }
+    }
+    chromeExtensions.push({ id: ext.id, path: dir, name: ext.name, version: ext.version });
+    saveChromeExtStore();
+    return { ok: true, name: ext.name, version: ext.version };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle('ext:listChrome', () =>
+  chromeExtensions.map(({ id, name, version, path: p, missing }) => ({ id, name, version, path: p, missing: !!missing })));
+
+ipcMain.handle('ext:removeChrome', async (_e, id) => {
+  const stored = chromeExtensions.find(x => x.id === id);
+  if (!stored) return { ok: false };
+  for (const ses of [session.defaultSession, ...containerSessions.values()]) {
+    try { ses.removeExtension(id); } catch (e) { /* not loaded there */ }
+  }
+  chromeExtensions = chromeExtensions.filter(x => x.id !== id);
+  saveChromeExtStore();
+  return { ok: true };
+});
+
 // --- Scheduled security checks ------------------------------------------
 // Quick pass every 60s: cheap invariants (silent when healthy).
 // Deep check when the system has been idle >2min (max once per 30min):
@@ -2260,6 +2341,7 @@ function containerSession(name) {
     const ses = session.fromPartition(key);
     hardenSession(ses);
     ses.setProxy(currentProxyConfig).catch(() => {});
+    loadChromeExtensionsInto(ses);
     containerSessions.set(key, ses);
   }
   return containerSessions.get(key);
@@ -2287,6 +2369,8 @@ app.whenReady().then(async () => {
   loadTrustList();
   loadAppSettings();
   loadExtensions();
+  loadChromeExtStore();
+  await loadChromeExtensionsInto(session.defaultSession);
   ollamaProbe();
   startSecurityScheduler();
   createWindow();

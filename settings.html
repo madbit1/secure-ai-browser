@@ -721,6 +721,25 @@
                         <div id="extList" style="margin-top: 10px;"></div>
                     </div>
                 </div>
+                <div class="setting-group">
+                    <h3>🧩 Chrome-style Extensions (unpacked)</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Load Unpacked Extension</div>
+                            <div class="setting-description">
+                                Pick a folder containing a <b>manifest.json</b> — e.g. a GitHub checkout of an
+                                open-source extension, or a .crx renamed to .zip and extracted.
+                                Content scripts and background workers run; toolbar popups have no UI here.
+                                The Chrome Web Store itself can't be used — it only serves Chrome.
+                            </div>
+                        </div>
+                        <button class="btn" onclick="loadUnpackedExtension()">Choose Folder…</button>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div class="setting-label">Loaded Chrome Extensions</div>
+                        <div id="chromeExtList" style="margin-top: 10px;"></div>
+                    </div>
+                </div>
             </div>
 
             <!-- Favorites -->
@@ -1967,8 +1986,47 @@
             }
         }
 
+        // --- Chrome-style (unpacked MV3) extensions ---
+        async function loadChromeExtList() {
+            const api = window.browserAPI;
+            const list = document.getElementById('chromeExtList');
+            if (!api || !api.extListChrome || !list) return;
+            const exts = await api.extListChrome();
+            list.innerHTML = exts.length ? '' : '<div class="setting-description">No Chrome extensions loaded. Pick a folder with a manifest.json via "Choose Folder…".</div>';
+            exts.forEach(ext => {
+                const row = document.createElement('div');
+                row.className = 'password-item';
+                row.innerHTML = `
+                    <div style="flex:1">
+                        <div style="font-weight:600">${escapeHtml(ext.name || ext.id)} <span class="setting-description">v${escapeHtml(ext.version || '?')}</span></div>
+                        <div class="setting-description">${escapeHtml(ext.path)}${ext.missing ? ' — folder not found (not loaded)' : ''}</div>
+                    </div>
+                    <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
+                row.querySelector('[data-act="del"]').onclick = async () => {
+                    if (await uiConfirm(`Remove extension "${ext.name || ext.id}"?`)) {
+                        await api.extRemoveChrome(ext.id);
+                        await loadChromeExtList();
+                    }
+                };
+                list.appendChild(row);
+            });
+        }
+
+        async function loadUnpackedExtension() {
+            const api = window.browserAPI;
+            if (!api || !api.extLoadUnpacked) { uiAlert('Extension loader unavailable'); return; }
+            const res = await api.extLoadUnpacked();
+            if (res.ok) {
+                showNotification(`Extension "${res.name}" loaded — active on new page loads`, 'success');
+                await loadChromeExtList();
+            } else if (res.error !== 'cancelled') {
+                uiAlert(res.error || 'Load failed');
+            }
+        }
+
         refreshWalletStatus();
         loadExtensionsList();
+        loadChromeExtList();
 
         // Populate recovery email field when the page loads
         (async function initVaultInfo() {
