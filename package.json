@@ -22,6 +22,11 @@
   "build": {
     "appId": "com.secureaibrowser.app",
     "productName": "Secure AI Browser",
+    "publish": {
+      "provider": "github",
+      "owner": "madbit1",
+      "repo": "secure-ai-browser"
+    },
     "asar": false,
     "directories": {
       "output": "dist"

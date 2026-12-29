@@ -115,7 +115,12 @@ const browserAPI = {
   onFindOpen: (callback) => ipcRenderer.on('find-open', () => callback()),
   onFindResult: (callback) => ipcRenderer.on('find-result', (e, r) => callback(r)),
   findText: (opts) => ipcRenderer.invoke('find:text', opts),
-  findStop: () => ipcRenderer.invoke('find:stop')
+  findStop: () => ipcRenderer.invoke('find:stop'),
+  appVersion: () => ipcRenderer.invoke('app:get-version'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateRestart: () => ipcRenderer.invoke('update:restart'),
+  updateState: () => ipcRenderer.invoke('update:state'),
+  onUpdateEvent: (callback) => ipcRenderer.on('update-event', (e, ev) => callback(ev))
 };
 
 // Expose API to main world

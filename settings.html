@@ -285,6 +285,13 @@
                         </div>
                         <button class="btn" onclick="openDefaultAppsSettings()">Set Default…</button>
                     </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Updates</div>
+                            <div class="setting-description">Checks GitHub Releases on launch and every 6h, downloads in the background, and a green ⬆ Update button appears in the toolbar — the restart only happens when you click it. <span id="updateStatus"></span></div>
+                        </div>
+                        <button class="btn" id="updateCheckBtn" onclick="manualUpdateCheck()">Check Now</button>
+                    </div>
                 </div>
                 
                 <div class="setting-group">
@@ -1078,6 +1085,26 @@
                             re-asks the password. Autofill badges on card forms only exist during the 3-min window.<br>
                             <b>Windows PIN / passkey popups:</b> that's Windows Hello offering your passkey — Cancel falls
                             back to email+password. The passkey lives in Windows, not in this browser.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>ℹ️ About &amp; links</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Secure AI Browser <span id="aboutVersion" class="setting-description"></span></div>
+                            <div class="setting-description">Privacy-first desktop browser by Stylish Future Technologies — blocks trackers, manages Tor, checks pages before they load.</div>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:2.0;">
+                            <b>Website:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://secure-ai-browser.hashpeekpower.workers.dev')">secure-ai-browser.hashpeekpower.workers.dev</a><br>
+                            <b>Wiki &amp; docs:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/wiki')">github.com/madbit1/secure-ai-browser/wiki</a>
+                            <span class="setting-description">(falls back to <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/tree/main/docs')">docs/ in the repo</a> until the wiki is initialized)</span><br>
+                            <b>Source code:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser')">github.com/madbit1/secure-ai-browser</a><br>
+                            <b>Privacy policy:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://secure-ai-browser.hashpeekpower.workers.dev/privacy')">secure-ai-browser…/privacy</a><br>
+                            <b>Brand:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/stylish-future-technologies')">Stylish Future Technologies</a>
                         </div>
                     </div>
                 </div>
@@ -2614,6 +2641,47 @@
         async function removeCompatHost(host) {
             if (window.browserAPI && window.browserAPI.compatDisable) await window.browserAPI.compatDisable(host);
             renderCompatList();
+        }
+
+        // --- About links: open in a real browser tab, not externally ---
+        function openAboutLink(url) {
+            if (window.browserAPI && window.browserAPI.createTab) window.browserAPI.createTab(url);
+        }
+        if (window.browserAPI && window.browserAPI.appVersion) {
+            window.browserAPI.appVersion().then(v => {
+                const el = document.getElementById('aboutVersion');
+                if (el) el.textContent = ' v' + v;
+            });
+        }
+
+        // --- Updates ---
+        async function manualUpdateCheck() {
+            const api = window.browserAPI;
+            const btn = document.getElementById('updateCheckBtn');
+            const st = document.getElementById('updateStatus');
+            if (!api || !api.updateCheck) { st.textContent = 'Updater unavailable'; return; }
+            btn.disabled = true;
+            btn.textContent = 'Checking…';
+            const r = await api.updateCheck();
+            btn.disabled = false;
+            btn.textContent = 'Check Now';
+            st.textContent = r.ok ? ' — check sent; if a new release exists it downloads quietly and the ⬆ Update button appears.' : ` — ${r.error}`;
+        }
+        if (window.browserAPI && window.browserAPI.onUpdateEvent) {
+            window.browserAPI.onUpdateEvent(ev => {
+                const st = document.getElementById('updateStatus');
+                if (!st) return;
+                const v = (ev.info && ev.info.version) || '';
+                const msg = {
+                    checking: ' — checking…',
+                    available: ` — update ${v} found, downloading…`,
+                    downloading: ` — downloading ${ev.info && ev.info.percent || 0}%`,
+                    downloaded: ` — ${v} ready! Press ⬆ Update in the toolbar to restart.`,
+                    none: ' — up to date',
+                    error: ` — update error: ${(ev.info && ev.info.message) || ''}`
+                }[ev.kind];
+                if (msg) st.textContent = msg;
+            });
         }
 
         function openDefaultAppsSettings() {

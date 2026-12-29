@@ -72,6 +72,7 @@ function saveAppSettings() {
   fs.writeFileSync(appSettingsPath(), JSON.stringify(appSettings, null, 2));
 }
 
+ipcMain.handle('app:get-version', () => app.getVersion());
 ipcMain.handle('app:get-settings', () => appSettings);
 ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   if (!(key in appSettings)) return appSettings;
@@ -342,6 +343,45 @@ ipcMain.handle('compat:disable', (_e, host) => {
   return { ok: true };
 });
 
+// --- Auto-update (electron-updater → GitHub Releases) --------------------
+// Checks on launch + every 6h and downloads in the background, but the
+// install only happens when the user clicks the ⬆ button — like Devin's
+// "restart to update" flow, never a surprise restart.
+let updateState = 'idle';
+let autoUpdater = null;
+try { ({ autoUpdater } = require('electron-updater')); } catch (e) { /* dev without dep */ }
+
+function updateSend(kind, info) {
+  updateState = kind;
+  if (mainWindow) mainWindow.webContents.send('update-event', { kind, info });
+}
+
+function setupAutoUpdate() {
+  if (!autoUpdater || !app.isPackaged) return; // dev builds have no feed
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = false; // user picks the moment
+  autoUpdater.on('checking-for-update', () => updateSend('checking'));
+  autoUpdater.on('update-available', i => updateSend('available', { version: i.version }));
+  autoUpdater.on('update-not-available', () => updateSend('none'));
+  autoUpdater.on('download-progress', p => updateSend('downloading', { percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', i => updateSend('downloaded', { version: i.version }));
+  autoUpdater.on('error', e => updateSend('error', { message: String(e.message || e) }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 15000);               // don't fight app startup
+  setInterval(check, 6 * 3600 * 1000);    // then every 6h
+}
+
+ipcMain.handle('update:check', async () => {
+  if (!autoUpdater || !app.isPackaged) return { ok: false, error: 'Update checks only work in the installed build' };
+  try { await autoUpdater.checkForUpdates(); return { ok: true }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle('update:restart', () => {
+  if (autoUpdater) autoUpdater.quitAndInstall();
+  return { ok: true };
+});
+ipcMain.handle('update:state', () => updateState);
+
 function createWindow() {
   // Initialize AI threat detector and cookie handler
   threatDetector = new AIThreatDetector();
@@ -384,6 +424,8 @@ function createWindow() {
   mainWindow.webContents.once('did-finish-load', () => {
     restoreSession();
   });
+
+  setupAutoUpdate();
 }
 
 let chromeOverlay = 0; // >0 while a chrome-level modal is open

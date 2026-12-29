@@ -75,3 +75,20 @@ jobs:
         with:
           name: signed-installer
           path: dist-signed/**
+
+      # The auto-updater feed: GitHub Release holding latest.yml + the
+      # installer + blockmap. electron-updater checks this on launch and
+      # every 6h. NOTE: while SignPath secrets aren't configured, the
+      # published installer is the UNSIGNED build — signing changes the
+      # binary so latest.yml checksums must match whatever file is here.
+      # Once signing works, publish the signed file + a regenerated
+      # latest.yml instead.
+      - name: Publish GitHub Release (update feed)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/latest.yml
+            dist/*.exe
+            dist/*.blockmap
+          generate_release_notes: true

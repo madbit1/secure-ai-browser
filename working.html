@@ -502,6 +502,7 @@
         <button data-tb="reader" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
         <button data-tb="theme" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark theme">🌙</button>
         <button data-tb="help" onclick="openHelp()" title="Help & how protection works">❓</button>
+        <button id="updateBtn" onclick="restartToUpdate()" style="display:none;background:var(--success);color:#fff;font-weight:600;" title="Update ready — restart to install">⬆ Update</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
@@ -576,6 +577,38 @@
         function goBack() { window.browserAPI.goBack(); }
         function goForward() { window.browserAPI.goForward(); }
         function reload() { window.browserAPI.reload(); }
+
+        // --- Auto-update indicator ---------------------------------------
+        // ⬆ button appears when a build is downloaded; clicking restarts
+        // into the new version — the app never restarts on its own.
+        function restartToUpdate() {
+            if (window.browserAPI.updateRestart) window.browserAPI.updateRestart();
+        }
+        if (window.browserAPI.onUpdateEvent) {
+            window.browserAPI.onUpdateEvent(ev => {
+                const btn = document.getElementById('updateBtn');
+                if (!btn) return;
+                if (ev.kind === 'downloaded') {
+                    btn.style.display = '';
+                    btn.title = `Update ${(ev.info && ev.info.version) || ''} ready — restart to install`;
+                    btn.textContent = `⬆ ${(ev.info && ev.info.version) || 'Update'}`;
+                    if (typeof showFavoriteNotification === 'function') {
+                        showFavoriteNotification(`⬆ Update ${(ev.info && ev.info.version) || ''} downloaded — press ⬆ Update to restart`);
+                    }
+                } else if (ev.kind === 'available' && typeof showFavoriteNotification === 'function') {
+                    showFavoriteNotification(`⬆ Downloading update ${(ev.info && ev.info.version) || ''} in the background…`);
+                }
+            });
+            // If chrome reloaded after the download finished, restore the button
+            if (window.browserAPI.updateState) {
+                window.browserAPI.updateState().then(s => {
+                    if (s === 'downloaded') {
+                        const btn = document.getElementById('updateBtn');
+                        if (btn) btn.style.display = '';
+                    }
+                });
+            }
+        }
         function goHome() { 
             document.getElementById('urlInput').value = 'https://google.com';
             window.browserAPI.navigate('https://google.com'); 
