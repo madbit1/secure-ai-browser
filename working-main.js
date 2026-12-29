@@ -2453,6 +2453,15 @@ function hardenSession(ses) {
   // claiming Chrome in the UA is a bot-detection signature (and breaks
   // server-side feature gating like Google's passkeys). Send a consistent
   // fake-Chrome set instead of removing them.
+  // Anti-bot / human-verification CDN hosts (PerimeterX/HUMAN, hCaptcha,
+  // Arkose FunCaptcha, GeeTest, DataDome, Cloudflare Turnstile). Must not
+  // be blocklist-cancelled or verification widgets break.
+  const CHALLENGE_SUFFIXES = [
+    'px-cloud.net', 'px-cdn.net', 'px-client.net', 'perimeterx.net',
+    'humansecurity.com', 'hcaptcha.com', 'arkoselabs.com', 'funcaptcha.com',
+    'geetest.com', 'geetest.org', 'datadome.co', 'challenges.cloudflare.com'
+  ];
+
   const chromeMajor = process.versions.chrome.split('.')[0];
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
@@ -2491,6 +2500,17 @@ function hardenSession(ses) {
     if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
         hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com') ||
         hostname === 'accounts.youtube.com' || hostname === 'accounts.google.com') {
+      callback({ cancel: false });
+      return;
+    }
+
+    // Human-verification / anti-bot challenge providers. Blocking their
+    // endpoints makes captcha-style checks fail with "disable your
+    // ad-blocker" and can lock the user out of legitimate sites (the
+    // ClearScore Press&Hold wash-out was exactly this — PerimeterX is on
+    // the privacy lists). Exempted from the blocklist only; they are
+    // NOT trusted hosts and still get heuristic/AI analysis.
+    if (CHALLENGE_SUFFIXES.some(s => hostname === s || hostname.endsWith('.' + s))) {
       callback({ cancel: false });
       return;
     }
