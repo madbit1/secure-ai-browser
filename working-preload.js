@@ -49,6 +49,7 @@ const browserAPI = {
   getDownloadFolder: () => ipcRenderer.invoke('get-download-folder'),
   setDownloadFolder: () => ipcRenderer.invoke('set-download-folder'),
   
+  setChromeOverlay: (on) => ipcRenderer.invoke('chrome-overlay', on),
   onTabsUpdated: (callback) => ipcRenderer.on('tabs-updated', (e, tabs) => callback(tabs)),
   onUrlChanged: (callback) => ipcRenderer.on('url-changed', (e, url) => callback(url)),
   onThreatAnalysis: (callback) => ipcRenderer.on('threat-analysis', (e, analysis) => callback(analysis)),

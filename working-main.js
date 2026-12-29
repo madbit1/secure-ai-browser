@@ -65,21 +65,27 @@ function createWindow() {
   
   // Handle window resize
   mainWindow.on('resize', () => {
-    if (activeTabIndex >= 0 && tabs[activeTabIndex]) {
-      const bounds = mainWindow.getContentBounds();
-      tabs[activeTabIndex].view.setBounds({ 
-        x: 0, 
-        y: 140, 
-        width: bounds.width, 
-        height: bounds.height - 140 
-      });
-    }
+    if (!chromeOverlay) layoutActiveView();
   });
   
   // Create first tab after window loads
   mainWindow.webContents.once('did-finish-load', () => {
     createTab('https://google.com');
   });
+}
+
+let chromeOverlay = 0; // >0 while a chrome-level modal is open
+
+function layoutActiveView() {
+  if (activeTabIndex >= 0 && tabs[activeTabIndex] && mainWindow) {
+    const bounds = mainWindow.getContentBounds();
+    tabs[activeTabIndex].view.setBounds({
+      x: 0,
+      y: 140,
+      width: bounds.width,
+      height: bounds.height - 140
+    });
+  }
 }
 
 function createTab(url = 'https://google.com') {
@@ -151,10 +157,7 @@ function createTab(url = 'https://google.com') {
   activeTabIndex = tabs.length - 1;
   
   mainWindow.setBrowserView(view);
-  
-  // Position the view below the toolbar (accounting for tab bar)
-  const bounds = mainWindow.getContentBounds();
-  view.setBounds({ x: 0, y: 140, width: bounds.width, height: bounds.height - 140 });
+  layoutActiveView();
   
   // Handle settings page specially
   if (url === 'secure://settings') {
@@ -210,9 +213,7 @@ function switchTab(index) {
   if (index >= 0 && index < tabs.length) {
     activeTabIndex = index;
     mainWindow.setBrowserView(tabs[index].view);
-    
-    const bounds = mainWindow.getContentBounds();
-    tabs[index].view.setBounds({ x: 0, y: 140, width: bounds.width, height: bounds.height - 140 });
+    layoutActiveView();
     
     updateTabsList();
     mainWindow.webContents.send('url-changed', tabs[index].url);
@@ -575,6 +576,20 @@ ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecove
 
 ipcMain.handle('run-security-test', async (e, testType) => {
   return await runSecurityTest(testType);
+});
+
+// Chrome-level modals live in the main window but the active BrowserView
+// paints on top of them — collapse the view while a dialog is open.
+ipcMain.handle('chrome-overlay', (_e, on) => {
+  if (on) {
+    chromeOverlay++;
+    if (activeTabIndex >= 0 && tabs[activeTabIndex]) {
+      tabs[activeTabIndex].view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    }
+  } else {
+    chromeOverlay = Math.max(0, chromeOverlay - 1);
+    if (chromeOverlay === 0) layoutActiveView();
+  }
 });
 
 ipcMain.handle('pin-tab', (e, index) => {
