@@ -731,6 +731,28 @@
                     </div>
                 </div>
                 <div class="setting-group">
+                    <h3>🦊 Extension Store — Firefox Add-ons</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Browse addons.mozilla.org</div>
+                            <div class="setting-description">
+                                Search the public Firefox add-on catalog and install straight into the browser.
+                                <b>Compatibility varies</b> — content scripts and background workers run here;
+                                toolbar popups and some Firefox-only APIs don't. Installed items appear under
+                                "Loaded Chrome Extensions" below where you can enable, disable, or remove them.
+                            </div>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="gap: 8px;">
+                        <input type="text" id="amoSearchBox" placeholder="Search add-ons — e.g. dark reader, ublock, grammarly"
+                               style="flex:1;padding:8px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;"
+                               onkeydown="if(event.key==='Enter')amoSearch(1)">
+                        <button class="btn" onclick="amoSearch(1)">Search</button>
+                    </div>
+                    <div id="amoResults"></div>
+                    <div id="amoPager" style="margin-top:8px;text-align:center;"></div>
+                </div>
+                <div class="setting-group">
                     <h3>🧩 Chrome-style Extensions (unpacked)</h3>
                     <div class="setting-item">
                         <div>
@@ -2097,6 +2119,64 @@
                 };
                 list.appendChild(row);
             });
+        }
+
+        // --- Extension store: Firefox Add-ons (AMO) ---
+        let amoLastQuery = '';
+
+        async function amoSearch(page) {
+            const api = window.browserAPI;
+            const box = document.getElementById('amoSearchBox');
+            const res = document.getElementById('amoResults');
+            const pager = document.getElementById('amoPager');
+            if (!api || !api.amoSearch) { res.innerHTML = '<div class="setting-description">Store API unavailable.</div>'; return; }
+            const q = box.value.trim();
+            if (!q) { res.innerHTML = '<div class="setting-description">Type something to search for.</div>'; return; }
+            amoLastQuery = q;
+            res.innerHTML = '<div class="setting-description">Searching addons.mozilla.org…</div>';
+            pager.innerHTML = '';
+            const r = await api.amoSearch(q, page || 1);
+            if (!r.ok) { res.innerHTML = `<div class="setting-description">Search failed: ${escapeHtml(r.error)}</div>`; return; }
+            if (!r.results.length) { res.innerHTML = '<div class="setting-description">No add-ons matched.</div>'; return; }
+            res.innerHTML = '';
+            r.results.forEach(a => {
+                const row = document.createElement('div');
+                row.className = 'password-item';
+                row.innerHTML = `
+                    <img src="${escapeHtml(a.icon)}" style="width:32px;height:32px;border-radius:6px;flex:0 0 auto;" onerror="this.style.visibility='hidden'">
+                    <div style="flex:1;min-width:0;">
+                        <div style="font-weight:600">${escapeHtml(a.name)} <span class="setting-description">v${escapeHtml(a.version)}</span></div>
+                        <div class="setting-description" style="white-space:normal;">${escapeHtml(a.summary)}</div>
+                        <div class="setting-description">⭐ ${a.rating} · ${a.users.toLocaleString()} users</div>
+                    </div>
+                    <button class="btn" style="flex:0 0 auto;">Install</button>`;
+                row.querySelector('button').onclick = (e) => amoInstall(a, e.target);
+                res.appendChild(row);
+            });
+            if ((r.count || 0) > 12) {
+                const pages = Math.ceil(r.count / 12);
+                const cur = page || 1;
+                pager.innerHTML =
+                    (cur > 1 ? `<a style="color:var(--accent);cursor:pointer;" onclick="amoSearch(${cur - 1})">‹ Prev</a> ` : '') +
+                    `<span class="setting-description"> page ${cur} of ${Math.min(pages, 50)} </span>` +
+                    (cur < pages ? `<a style="color:var(--accent);cursor:pointer;" onclick="amoSearch(${cur + 1})"> Next ›</a>` : '');
+            }
+        }
+
+        async function amoInstall(a, btn) {
+            const api = window.browserAPI;
+            btn.disabled = true;
+            btn.textContent = 'Installing…';
+            const r = await api.amoInstall({ slug: a.slug, fileUrl: a.fileUrl });
+            if (r.ok) {
+                btn.textContent = r.already ? 'Already installed' : 'Installed ✓';
+                showNotification(`Extension "${r.name}" ${r.already ? 'was already installed' : 'installed'}`, 'success');
+                await loadChromeExtList();
+            } else {
+                btn.disabled = false;
+                btn.textContent = 'Install';
+                uiAlert(`Couldn't install "${a.name}": ${r.error || 'unknown error'}`);
+            }
         }
 
         async function loadUnpackedExtension() {

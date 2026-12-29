@@ -5,6 +5,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const axios = require('axios');
+const extractZip = require('extract-zip');
 const AIThreatDetector = require('./ai-threat-detector.js');
 const SmartCookieHandler = require('./smart-cookie-handler.js');
 
@@ -1411,6 +1412,69 @@ ipcMain.handle('ext:toggleChrome', async (_e, id) => {
   }
   saveChromeExtStore();
   return { ok: true, enabled: stored.enabled };
+});
+
+// --- Extension store: Firefox Add-ons (AMO) -------------------------------
+// AMO has a public REST API; .xpi files are zips we unpack and load through
+// the same unpacked-extension path as manual loads.
+const AMO_API = 'https://addons.mozilla.org/api/v5';
+const amoExtDir = () => path.join(app.getPath('userData'), 'amo-extensions');
+
+ipcMain.handle('amo:search', async (_e, { query, page }) => {
+  try {
+    const r = await axios.get(`${AMO_API}/addons/search/`, {
+      params: {
+        q: query, page: page || 1, page_size: 12, sort: 'users',
+        app: 'firefox', type: 'extension'
+      },
+      timeout: 15000
+    });
+    return {
+      ok: true,
+      count: r.data.count || 0,
+      results: (r.data.results || []).map(a => ({
+        slug: a.slug,
+        name: (a.name && (a.name['en-US'] || a.name.en_US)) || a.slug,
+        summary: (a.summary && (a.summary['en-US'] || a.summary.en_US)) || '',
+        icon: a.icon_url || '',
+        rating: Math.round(((a.ratings && a.ratings.average) || 0) * 10) / 10,
+        users: a.average_daily_users || 0,
+        version: (a.current_version && a.current_version.version) || '',
+        fileUrl: (a.current_version && a.current_version.file && a.current_version.file.url) || ''
+      })).filter(a => a.fileUrl)
+    };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle('amo:install', async (_e, { slug, fileUrl }) => {
+  if (!/^[a-z0-9-_]+$/i.test(slug || '')) return { ok: false, error: 'Bad extension id' };
+  if (!/^https:\/\/addons\.mozilla\.org\//.test(fileUrl || '')) return { ok: false, error: 'Unexpected download URL' };
+  try {
+    const dir = path.join(amoExtDir(), slug);
+    const extDir = path.join(dir, 'unpacked');
+    fs.mkdirSync(dir, { recursive: true });
+    const xpi = path.join(dir, `${slug}.xpi`);
+    const resp = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 60000 });
+    fs.writeFileSync(xpi, Buffer.from(resp.data));
+    fs.rmSync(extDir, { recursive: true, force: true });
+    await extractZip(xpi, { dir: extDir });
+    if (!fs.existsSync(path.join(extDir, 'manifest.json'))) {
+      return { ok: false, error: 'Downloaded package has no manifest.json — not a valid extension' };
+    }
+    const existing = chromeExtensions.find(x => path.resolve(x.path) === path.resolve(extDir));
+    if (existing) return { ok: true, name: existing.name, already: true };
+    const ext = await session.defaultSession.loadExtension(extDir, { allowFileAccess: true });
+    for (const ses of containerSessions.values()) {
+      try { await ses.loadExtension(extDir, { allowFileAccess: true }); } catch (e) { /* per-session */ }
+    }
+    chromeExtensions.push({ id: ext.id, path: extDir, name: ext.name, version: ext.version, enabled: true });
+    saveChromeExtStore();
+    return { ok: true, name: ext.name, version: ext.version };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
 });
 
 ipcMain.handle('ext:removeChrome', async (_e, id) => {
