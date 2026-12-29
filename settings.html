@@ -16,6 +16,19 @@
             --danger: #f85149;
             --warning: #d29922;
         }
+        :root[data-theme="light"] {
+            --bg: #f6f8fa;
+            --surface: #ffffff;
+            --surface-2: #f0f2f5;
+            --border: #d0d7de;
+            --text: #1f2328;
+            --text-dim: #57606a;
+            --accent: #0969da;
+            --accent-dim: #0550ae;
+            --success: #1a7f37;
+            --danger: #cf222e;
+            --warning: #9a6700;
+        }
 
         * { box-sizing: border-box; }
 
@@ -25,6 +38,15 @@
             background: var(--bg);
             color: var(--text);
             padding: 24px;
+        }
+
+        body.bg-image {
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+        }
+        body.bg-image .setting-group {
+            background: color-mix(in srgb, var(--surface) 88%, transparent);
         }
 
         .settings-container {
@@ -263,10 +285,46 @@
                     <h3>🎨 Appearance</h3>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Dark Mode</div>
-                            <div class="setting-description">Use dark theme for browser interface</div>
+                            <div class="setting-label">Theme</div>
+                            <div class="setting-description">Light or dark interface (applies to toolbar and settings)</div>
                         </div>
-                        <div class="toggle" onclick="toggleSetting(this, 'darkMode')"></div>
+                        <div style="display:flex;gap:8px;">
+                            <button class="btn" id="themeDarkBtn" onclick="setTheme('dark')">Dark</button>
+                            <button class="btn" id="themeLightBtn" onclick="setTheme('light')">Light</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Accent Color</div>
+                            <div class="setting-description">Links, highlights, and active indicators</div>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <input type="color" id="accentPicker" onchange="setThemeColor('accent', this.value)">
+                            <button class="btn" onclick="resetThemeColor('accent')">Reset</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Background Color</div>
+                            <div class="setting-description">Main window background</div>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <input type="color" id="bgPicker" onchange="setThemeColor('bg', this.value)">
+                            <button class="btn" onclick="resetThemeColor('bg')">Reset</button>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div>
+                            <div class="setting-label">Background Image</div>
+                            <div class="setting-description">Image behind the toolbar/tabs — stored locally, applied once (no runtime cost)</div>
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap;">
+                            <input type="file" id="bgFileInput" accept="image/*" style="max-width:200px;">
+                            <input type="text" id="bgUrlInput" placeholder="…or image URL" style="flex:1;min-width:150px;">
+                            <button class="btn" onclick="setBackgroundFromUrl()">Set</button>
+                            <button class="btn" onclick="clearBackground()">Remove</button>
+                        </div>
+                        <div id="bgPreview" style="margin-top:8px;max-height:80px;overflow:hidden;border-radius:6px;"></div>
                     </div>
                 </div>
 
@@ -324,6 +382,23 @@
                             <div class="setting-description">Encrypt DNS queries for privacy</div>
                         </div>
                         <div class="toggle active" onclick="toggleSetting(this, 'dnsOverHttps')"></div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <h3>🤝 Trusted Sites</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">User Trust List</div>
+                            <div class="setting-description">Hosts you chose to visit despite warnings. <b>Trust is not a scan bypass</b> — trusted sites are still analyzed every visit and you get a warning if they keep flagging.</div>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <input type="text" id="trustHostInput" placeholder="example.com" style="flex:1;">
+                            <button class="btn" onclick="addTrustedHost()">Add</button>
+                        </div>
+                        <div id="trustList" style="margin-top:10px;"></div>
                     </div>
                 </div>
             </div>
@@ -636,6 +711,7 @@
             if (nav) nav.classList.add('active');
             if (sectionId === 'favorites') renderFavoritesList();
             if (sectionId === 'plugins') renderPluginsList();
+            if (sectionId === 'security') renderTrustList();
         }
 
         // Deep links: secure://settings#section
@@ -1456,6 +1532,126 @@
             container.innerHTML = html;
         }
 
+        // --- Appearance: theme, colors, background ---
+        function applyAppearance() {
+            const theme = localStorage.getItem('browser-theme') || 'dark';
+            document.documentElement.dataset.theme = theme;
+            let colors = {};
+            try { colors = JSON.parse(localStorage.getItem('browser-theme-colors') || '{}'); } catch (e) {}
+            const root = document.documentElement.style;
+            root.setProperty('--accent', colors.accent || '');
+            root.setProperty('--bg', colors.bg || '');
+            const img = localStorage.getItem('browser-bg-image');
+            document.body.classList.toggle('bg-image', !!img);
+            document.body.style.backgroundImage = img ? `url("${img}")` : '';
+            const light = document.getElementById('themeLightBtn');
+            const dark = document.getElementById('themeDarkBtn');
+            if (light && dark) {
+                light.classList.toggle('success', theme === 'light');
+                dark.classList.toggle('success', theme === 'dark');
+            }
+            if (colors.accent && document.getElementById('accentPicker')) {
+                document.getElementById('accentPicker').value = colors.accent;
+            }
+            if (colors.bg && document.getElementById('bgPicker')) {
+                document.getElementById('bgPicker').value = colors.bg;
+            }
+            const prev = document.getElementById('bgPreview');
+            if (prev) prev.innerHTML = img ? `<img src="${escapeHtml(img)}" style="max-width:100%;max-height:80px;object-fit:cover;">` : '';
+        }
+        applyAppearance();
+
+        function setTheme(theme) {
+            localStorage.setItem('browser-theme', theme);
+            applyAppearance();
+        }
+
+        function setThemeColor(key, value) {
+            let colors = {};
+            try { colors = JSON.parse(localStorage.getItem('browser-theme-colors') || '{}'); } catch (e) {}
+            colors[key] = value;
+            localStorage.setItem('browser-theme-colors', JSON.stringify(colors));
+            applyAppearance();
+        }
+
+        function resetThemeColor(key) {
+            let colors = {};
+            try { colors = JSON.parse(localStorage.getItem('browser-theme-colors') || '{}'); } catch (e) {}
+            delete colors[key];
+            localStorage.setItem('browser-theme-colors', JSON.stringify(colors));
+            applyAppearance();
+        }
+
+        function setBackgroundImage(dataUrl) {
+            try {
+                localStorage.setItem('browser-bg-image', dataUrl);
+                applyAppearance();
+                showNotification('Background updated', 'success');
+            } catch (e) {
+                uiAlert('Could not store image (browser storage limit ~5MB). Use a smaller image or a URL instead.');
+            }
+        }
+
+        function setBackgroundFromUrl() {
+            const url = document.getElementById('bgUrlInput').value.trim();
+            if (url) setBackgroundImage(url);
+        }
+
+        function clearBackground() {
+            localStorage.removeItem('browser-bg-image');
+            document.getElementById('bgUrlInput').value = '';
+            document.getElementById('bgFileInput').value = '';
+            applyAppearance();
+            showNotification('Background removed', 'info');
+        }
+
+        document.getElementById('bgFileInput')?.addEventListener('change', function () {
+            const file = this.files && this.files[0];
+            if (!file) return;
+            if (file.size > 2 * 1024 * 1024) {
+                uiAlert('Image too large (>2MB). Pick a smaller image or use a URL.');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => setBackgroundImage(reader.result);
+            reader.readAsDataURL(file);
+        });
+
+        // --- Trusted sites ---
+        async function renderTrustList() {
+            const api = window.browserAPI;
+            const el = document.getElementById('trustList');
+            if (!el) return;
+            if (!api || !api.trustList) { el.innerHTML = '<i>Trust API unavailable</i>'; return; }
+            const hosts = await api.trustList();
+            if (!hosts || hosts.length === 0) {
+                el.innerHTML = '<i style="color:var(--text-dim)">Empty — hosts get added when you choose "Trust this site" on a warning page, or via Add above.</i>';
+                return;
+            }
+            el.innerHTML = hosts.map(h =>
+                `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
+                `<span style="flex:1;font-family:monospace;font-size:13px;">${escapeHtml(h)}</span>` +
+                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="removeTrustedHost('${escapeHtml(h)}')">Remove</button>` +
+                `</div>`).join('');
+        }
+
+        async function addTrustedHost() {
+            const input = document.getElementById('trustHostInput');
+            const host = input.value.trim().toLowerCase();
+            if (!host || !/^[a-z0-9.-]+$/.test(host)) {
+                uiAlert('Enter a plain hostname like example.com');
+                return;
+            }
+            input.value = '';
+            if (window.browserAPI && window.browserAPI.trustAdd) await window.browserAPI.trustAdd(host);
+            renderTrustList();
+        }
+
+        async function removeTrustedHost(host) {
+            if (window.browserAPI && window.browserAPI.trustRemove) await window.browserAPI.trustRemove(host);
+            renderTrustList();
+        }
+
         function openDefaultAppsSettings() {
             const api = window.browserAPI;
             if (api && api.openDefaultApps) api.openDefaultApps();
@@ -1469,7 +1665,7 @@
             ['bookmark', '📚 Bookmark'], ['newtab', '+ New Tab'],
             ['tortoggle', '🧅 Tor Toggle'], ['scan', '🔍 Scan'],
             ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads'],
-            ['plugins', '🧩 Protection List']
+            ['plugins', '🧩 Protection List'], ['theme', '🌓 Theme Toggle']
         ];
         function initToolbarConfig() {
             const container = document.getElementById('toolbarConfig');

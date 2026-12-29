@@ -31,7 +31,33 @@ let killSwitchActive = false;
 let lastExitIp = null;
 let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
 const navApproved = new Set();       // URLs already cleared by the threat gate
-const allowedRiskyHosts = new Set(); // hosts the user chose to proceed to
+
+// User trust list: hosts the user explicitly proceeded to. Trust is NOT
+// a scan bypass — trusted sites are still analyzed on every visit; it
+// only downgrades a flagged verdict from interstitial to a warning toast.
+const trustListPath = () => path.join(app.getPath('userData'), 'trust_list.json');
+let trustedHosts = new Set();
+
+function loadTrustList() {
+  try {
+    const hosts = JSON.parse(fs.readFileSync(trustListPath(), 'utf8'));
+    trustedHosts = new Set(Array.isArray(hosts) ? hosts : []);
+  } catch (e) { /* no trust list yet */ }
+}
+
+function trustAdd(host) {
+  if (!trustedHosts.has(host)) {
+    trustedHosts.add(host);
+    fs.mkdirSync(path.dirname(trustListPath()), { recursive: true });
+    fs.writeFileSync(trustListPath(), JSON.stringify([...trustedHosts].sort(), null, 2));
+  }
+}
+
+function trustRemove(host) {
+  if (trustedHosts.delete(host)) {
+    fs.writeFileSync(trustListPath(), JSON.stringify([...trustedHosts].sort(), null, 2));
+  }
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c =>
@@ -65,9 +91,9 @@ function warningPage(url, analysis) {
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
     <p style="margin-top:24px;">
       <a href="secure://leave" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
-      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed anyway (at your own risk)</a>
+      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
     </p>
-    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. Proceeding adds this host to your allowed list for this session.</p>
+    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. Trusting adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
   </body></html>`;
 }
 
@@ -206,7 +232,7 @@ function createTab(url = 'https://google.com') {
       let target = '';
       try { target = new URL(navUrl).searchParams.get('url') || ''; } catch (e2) { /* malformed */ }
       if (/^https?:/i.test(target)) {
-        try { allowedRiskyHosts.add(new URL(target).hostname); } catch (e2) { /* malformed */ }
+        try { trustAdd(new URL(target).hostname); } catch (e2) { /* malformed */ }
         navApproved.add(target);
         view.webContents.loadURL(target);
       }
@@ -220,23 +246,28 @@ function createTab(url = 'https://google.com') {
     }
     if (!/^https?:/i.test(navUrl)) return; // internal/data URLs pass
     if (navApproved.has(navUrl)) { navApproved.delete(navUrl); return; }
-    try {
-      if (allowedRiskyHosts.has(new URL(navUrl).hostname)) return;
-    } catch (e2) { /* malformed URL */ }
+    let navHost = '';
+    try { navHost = new URL(navUrl).hostname; } catch (e2) { /* malformed URL */ }
 
     e.preventDefault();
+    const trusted = trustedHosts.has(navHost);
     (async () => {
+      // Trusted sites are still scanned — trust downgrades a flagged
+      // verdict from interstitial to a warning, never skips the check.
       const analysis = threatDetector
         ? await threatDetector.analyzeWebsite(navUrl)
         : { blocked: false, protectionLevel: 'LOW', threats: [] };
       // Adaptive protection: the detector's level follows the last verdict —
       // stricter after threats, relaxed for clean sites
       if (threatDetector) threatDetector.protectionLevel = analysis.protectionLevel;
-      if (mainWindow) mainWindow.webContents.send('threat-analysis', analysis);
+      if (mainWindow) {
+        mainWindow.webContents.send('threat-analysis',
+          trusted ? { ...analysis, trusted: true } : analysis);
+      }
       const risky = analysis.blocked ||
         analysis.protectionLevel === 'HIGH' ||
         analysis.protectionLevel === 'MAXIMUM';
-      if (risky) {
+      if (risky && !trusted) {
         view.webContents.loadURL('data:text/html;charset=utf-8,' +
           encodeURIComponent(warningPage(navUrl, analysis)));
       } else {
@@ -740,6 +771,19 @@ ipcMain.handle('open-default-apps', () => {
 
 // Serve the shared protection list to the renderer (the same file the
 // backend API exposes to other browsers at /plugins and /blocklist)
+// Trust list IPC — see trustedHosts/trustAdd/trustRemove above
+ipcMain.handle('trust:list', () => [...trustedHosts].sort());
+ipcMain.handle('trust:add', (_e, host) => {
+  if (typeof host === 'string' && host.length > 0 && host.length < 256) {
+    trustAdd(host);
+  }
+  return [...trustedHosts].sort();
+});
+ipcMain.handle('trust:remove', (_e, host) => {
+  trustRemove(host);
+  return [...trustedHosts].sort();
+});
+
 ipcMain.handle('plugins:list', () => {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8'));
@@ -1294,6 +1338,7 @@ async function setupAdvancedPrivacyProtection() {
 
 app.whenReady().then(async () => {
   await ensureBackend();
+  loadTrustList();
   createWindow();
 });
 
