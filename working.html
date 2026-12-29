@@ -502,6 +502,11 @@
             <button class="vote-btn" id="voteUnsafe" onclick="castVote('unsafe')" title="Something feels off here">👎 Not sure</button>
             <span id="voteStatus" style="margin-left:10px;color:var(--text-dim);font-size:12px;"></span>
         </div>
+        <div style="margin-top:8px;border-top:1px solid var(--border);padding-top:10px;font-size:12px;">
+            <span style="color:var(--text-dim);">Verification stuck or site looks broken?</span>
+            <button class="vote-btn" id="compatBtn" onclick="toggleCompatMode()" style="margin-left:8px;" title="Relaxes anti-fingerprinting on this site only so anti-bot checks (captcha, Press &amp; Hold) can run — blocklist and scanning stay on">🔧 Compatibility mode</button>
+            <span id="compatStatus" style="margin-left:8px;color:var(--text-dim);"></span>
+        </div>
         <div style="margin-top:8px;">
             <span id="whyCheck" onclick="document.getElementById('whyCheckBody').style.display=document.getElementById('whyCheckBody').style.display==='none'?'block':'none'">Why do we check this? ▾</span>
             <div id="whyCheckBody">
@@ -1020,9 +1025,32 @@
             });
         }
 
+        // Compatibility mode — relaxes ONLY the fingerprint shield for this
+        // host so anti-bot verification can run; reload applies it because
+        // the preload decides per-navigation.
+        async function toggleCompatMode() {
+            const host = currentHost();
+            if (!host || !window.browserAPI.compatEnable) return;
+            const has = await window.browserAPI.compatHas(host);
+            if (has) await window.browserAPI.compatDisable(host);
+            else await window.browserAPI.compatEnable(host);
+            window.browserAPI.reload();
+        }
+        async function refreshCompatBtn() {
+            const btn = document.getElementById('compatBtn');
+            const st = document.getElementById('compatStatus');
+            const host = currentHost();
+            if (!btn || !host || !window.browserAPI.compatHas) { if (btn) btn.style.display = 'none'; return; }
+            btn.style.display = '';
+            const on = await window.browserAPI.compatHas(host);
+            btn.textContent = on ? '🔧 Compatibility mode: ON' : '🔧 Compatibility mode';
+            if (st) st.textContent = on ? 'fingerprint shield off for this site — reloading applies' : '';
+        }
+
         async function renderSafetyPanel() {
             const host = currentHost();
             document.getElementById('safetyHost').textContent = host || 'this page';
+            refreshCompatBtn();
             const chip = document.getElementById('safetyChip');
             const url = document.getElementById('urlInput').value;
             const a = lastAnalysis;

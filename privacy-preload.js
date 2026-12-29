@@ -302,9 +302,19 @@ const script = `(function () {
   });
 })();`;
 
-webFrame.executeJavaScript(script)
-  .then(() => console.log('fp-shield injected, seed=' + SEED.slice(0, 8)))
-  .catch(err => console.error('fp-shield injection failed: ' + err.message));
+// Compatibility mode: hosts the user marked as needing a real fingerprint
+// (anti-bot verification like PerimeterX fails under spoofing). Asked
+// synchronously at document-start so page scripts never race the check.
+let compatMode = false;
+try { compatMode = !!ipcRenderer.sendSync('fp-shield:check', location.hostname); } catch (e) { /* fail safe: shield on */ }
+
+if (compatMode) {
+  console.log('fp-shield skipped — compatibility mode for ' + location.hostname);
+} else {
+  webFrame.executeJavaScript(script)
+    .then(() => console.log('fp-shield injected, seed=' + SEED.slice(0, 8)))
+    .catch(err => console.error('fp-shield injection failed: ' + err.message));
+}
 
 // --- Quick-login + card autofill -----------------------------------------
 // Runs in the isolated world: we can see the DOM and call IPC, but the

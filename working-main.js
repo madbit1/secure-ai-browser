@@ -270,6 +270,48 @@ function warningPage(url, analysis) {
 // new random seed every app launch (fingerprint changes across sessions).
 const fpSeed = crypto.randomBytes(16).toString('hex');
 
+// --- Compatibility mode ---------------------------------------------------
+// Some sites (PerimeterX/HUMAN, hCaptcha, Arkose…) actively test for
+// fingerprint spoofing and refuse to run under the shield — washed-out
+// "Press & Hold" challenges, "disable your ad-blocker" errors, login walls.
+// Compat mode relaxes ONLY the fingerprint shield for those hosts; the
+// blocklist, HTTPS-Only and scanning all stay on.
+const compatPath = () => path.join(app.getPath('userData'), 'compat-hosts.json');
+let compatHosts = new Set();
+try { compatHosts = new Set(JSON.parse(fs.readFileSync(compatPath(), 'utf8'))); } catch (e) { /* none yet */ }
+function saveCompatHosts() {
+  try { fs.writeFileSync(compatPath(), JSON.stringify([...compatHosts])); } catch (e) { /* best effort */ }
+}
+function compatHas(hostname) {
+  let h = String(hostname || '').toLowerCase().replace(/^www\./, '');
+  while (h) {
+    if (compatHosts.has(h)) return true;
+    const i = h.indexOf('.');
+    if (i < 0) break;
+    h = h.slice(i + 1);
+  }
+  return false;
+}
+
+// The privacy preload asks synchronously at document-start whether this
+// navigation's host is in compat mode — no async race with page scripts.
+ipcMain.on('fp-shield:check', (e, hostname) => { e.returnValue = compatHas(hostname); });
+
+ipcMain.handle('compat:list', () => [...compatHosts]);
+ipcMain.handle('compat:has', (_e, host) => compatHas(host));
+ipcMain.handle('compat:enable', (_e, host) => {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  if (!h) return { ok: false };
+  compatHosts.add(h);
+  saveCompatHosts();
+  return { ok: true };
+});
+ipcMain.handle('compat:disable', (_e, host) => {
+  compatHosts.delete(String(host || '').toLowerCase().replace(/^www\./, ''));
+  saveCompatHosts();
+  return { ok: true };
+});
+
 function createWindow() {
   // Initialize AI threat detector and cookie handler
   threatDetector = new AIThreatDetector();

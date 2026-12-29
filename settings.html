@@ -442,6 +442,19 @@
                 </div>
 
                 <div class="setting-group">
+                    <h3>🔧 Compatibility Mode Sites</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Relaxed anti-fingerprinting</div>
+                            <div class="setting-description">Sites where the fingerprint shield is off so anti-bot verification (Press &amp; Hold, captcha) works. Turn it on per-site from the 🛡 safety panel — blocklist and scanning stay on either way.</div>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div id="compatList"></div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
                     <h3>🗑️ Private Data</h3>
                     <div class="setting-item">
                         <div>
@@ -1142,7 +1155,7 @@
             if (nav) nav.classList.add('active');
             if (sectionId === 'favorites') renderFavoritesList();
             if (sectionId === 'plugins') renderPluginsList();
-            if (sectionId === 'security') renderTrustList();
+            if (sectionId === 'security') { renderTrustList(); renderCompatList(); }
         }
 
         // Deep links: secure://settings#section
@@ -2582,6 +2595,25 @@
         async function removeTrustedHost(host) {
             if (window.browserAPI && window.browserAPI.trustRemove) await window.browserAPI.trustRemove(host);
             renderTrustList();
+        }
+
+        // --- Compatibility mode (relaxed fingerprint shield per-site) ---
+        async function renderCompatList() {
+            const el = document.getElementById('compatList');
+            const api = window.browserAPI;
+            if (!api || !api.compatList) { el.innerHTML = '<i>Compat API unavailable</i>'; return; }
+            const hosts = await api.compatList();
+            if (!hosts.length) {
+                el.innerHTML = '<i style="color:var(--text-dim)">Empty — enable per-site from the 🛡 safety panel when a verification or page won\'t work.</i>';
+                return;
+            }
+            el.innerHTML = hosts.map(h =>
+                `<div class="setting-item"><div class="setting-label">${escapeHtml(h)}</div>` +
+                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="removeCompatHost('${escapeHtml(h)}')">Remove</button></div>`).join('');
+        }
+        async function removeCompatHost(host) {
+            if (window.browserAPI && window.browserAPI.compatDisable) await window.browserAPI.compatDisable(host);
+            renderCompatList();
         }
 
         function openDefaultAppsSettings() {
