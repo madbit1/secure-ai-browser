@@ -268,6 +268,17 @@
                         <div class="toggle" onclick="toggleSetting(this, 'darkMode')"></div>
                     </div>
                 </div>
+
+                <div class="setting-group">
+                    <h3>🧰 Toolbar Buttons</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Customize Toolbar</div>
+                            <div class="setting-description">Choose which buttons appear in the browser toolbar</div>
+                        </div>
+                    </div>
+                    <div id="toolbarConfig"></div>
+                </div>
             </div>
             
             <!-- Security Settings -->
@@ -1321,6 +1332,41 @@
             const api = window.browserAPI;
             if (api && api.openDefaultApps) api.openDefaultApps();
         }
+
+        // Toolbar customization — toggles stored under 'browser-toolbar',
+        // which the main window applies live via a storage listener.
+        const TOOLBAR_BUTTONS = [
+            ['back', '← Back'], ['forward', '→ Forward'], ['reload', '↻ Reload'],
+            ['home', '🏠 Home'], ['star', '☆ Favorite Star'], ['go', 'Go button'],
+            ['bookmark', '📚 Bookmark'], ['newtab', '+ New Tab'],
+            ['tortoggle', '🧅 Tor Toggle'], ['scan', '🔍 Scan'],
+            ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads']
+        ];
+        function initToolbarConfig() {
+            const container = document.getElementById('toolbarConfig');
+            if (!container) return;
+            let cfg = {};
+            try { cfg = JSON.parse(localStorage.getItem('browser-toolbar') || '{}'); } catch (e) {}
+            container.innerHTML = '';
+            TOOLBAR_BUTTONS.forEach(([id, label]) => {
+                const on = cfg[id] !== false;
+                const row = document.createElement('div');
+                row.className = 'setting-item';
+                row.innerHTML = `<div><div class="setting-label">${label}</div></div>`;
+                const toggle = document.createElement('div');
+                toggle.className = 'toggle' + (on ? ' active' : '');
+                toggle.onclick = () => {
+                    toggle.classList.toggle('active');
+                    let c = {};
+                    try { c = JSON.parse(localStorage.getItem('browser-toolbar') || '{}'); } catch (e) {}
+                    c[id] = toggle.classList.contains('active');
+                    localStorage.setItem('browser-toolbar', JSON.stringify(c));
+                };
+                row.appendChild(toggle);
+                container.appendChild(row);
+            });
+        }
+        initToolbarConfig();
 
         async function runAIScan() {
             try {
