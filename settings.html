@@ -220,6 +220,7 @@
             <div class="nav-item" onclick="showSection('ai')">🤖 AI Protection</div>
             <div class="nav-item" onclick="showSection('vault')">🔐 Password Vault</div>
             <div class="nav-item" onclick="showSection('favorites')">⭐ Favorites</div>
+            <div class="nav-item" onclick="showSection('plugins')">🧩 Protection List</div>
             <div class="nav-item" onclick="showSection('tests')">🧪 Tests</div>
         </div>
         
@@ -527,6 +528,44 @@
                 </div>
             </div>
             
+            <!-- Protection List -->
+            <div id="plugins" class="section">
+                <div class="setting-group">
+                    <h3>🧩 Built-in Protection List</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Active Blocklist</div>
+                            <div class="setting-description">Domains blocked at the network layer — the same list is served via API for other browsers</div>
+                        </div>
+                        <span id="blocklistCount" class="setting-description"></span>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div id="pluginsList"></div>
+                    </div>
+                </div>
+                <div class="setting-group">
+                    <h3>🌐 API for Other Browsers</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Structured list</div>
+                            <div class="setting-description" style="font-family:monospace">GET http://127.0.0.1:5005/plugins</div>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Flat domain list</div>
+                            <div class="setting-description" style="font-family:monospace">GET http://127.0.0.1:5005/blocklist</div>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Hosts-file format</div>
+                            <div class="setting-description" style="font-family:monospace">GET http://127.0.0.1:5005/blocklist/hosts — import into uBlock, pi-hole, other browsers</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Tests -->
             <div id="tests" class="section">
                 <div class="setting-group">
@@ -596,6 +635,7 @@
                 [...document.querySelectorAll('.nav-item')].find(n => (n.getAttribute('onclick') || '').includes(`'${sectionId}'`));
             if (nav) nav.classList.add('active');
             if (sectionId === 'favorites') renderFavoritesList();
+            if (sectionId === 'plugins') renderPluginsList();
         }
 
         // Deep links: secure://settings#section
@@ -1390,6 +1430,32 @@
             uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported} already existed).`);
         }
 
+        async function renderPluginsList() {
+            const api = window.browserAPI;
+            const container = document.getElementById('pluginsList');
+            const counter = document.getElementById('blocklistCount');
+            if (!container) return;
+            if (!api || !api.pluginsList) {
+                container.innerHTML = '<i>API unavailable</i>';
+                return;
+            }
+            const data = await api.pluginsList();
+            if (data.error || !data.lists) {
+                container.innerHTML = '<i>Could not load list: ' + escapeHtml(data.error || 'unknown') + '</i>';
+                return;
+            }
+            const all = [...new Set(Object.values(data.lists).flat())];
+            if (counter) counter.textContent = all.length + ' domains';
+            const names = { trackers: '📡 Trackers', telemetry: '📊 Telemetry', malware_scam: '☠️ Malware / scam', fingerprinting: '🕵️ Fingerprinting' };
+            let html = `<div style="font-size:12px;color:var(--text-dim);margin-bottom:8px;">v${escapeHtml(String(data.version))} — updated ${escapeHtml(data.updated || '')}</div>`;
+            for (const [key, domains] of Object.entries(data.lists)) {
+                html += `<details style="margin:6px 0;"><summary style="cursor:pointer;color:var(--accent);">${escapeHtml(names[key] || key)} — ${domains.length} domains</summary>` +
+                    `<div style="font-family:monospace;font-size:11px;color:var(--text-dim);padding:6px 0 0 16px;column-count:3;">` +
+                    domains.map(d => escapeHtml(d)).join('<br>') + '</div></details>';
+            }
+            container.innerHTML = html;
+        }
+
         function openDefaultAppsSettings() {
             const api = window.browserAPI;
             if (api && api.openDefaultApps) api.openDefaultApps();
@@ -1402,7 +1468,8 @@
             ['home', '🏠 Home'], ['star', '☆ Favorite Star'], ['go', 'Go button'],
             ['bookmark', '📚 Bookmark'], ['newtab', '+ New Tab'],
             ['tortoggle', '🧅 Tor Toggle'], ['scan', '🔍 Scan'],
-            ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads']
+            ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads'],
+            ['plugins', '🧩 Protection List']
         ];
         function initToolbarConfig() {
             const container = document.getElementById('toolbarConfig');

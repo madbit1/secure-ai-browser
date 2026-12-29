@@ -227,6 +227,7 @@
         <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍 Scan</button>
         <button data-tb="torcheck" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅 Check</button>
         <button data-tb="downloads" onclick="openDownloads()" title="Open Downloads Folder">📁</button>
+        <button data-tb="plugins" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
@@ -282,6 +283,10 @@
         
         function openSettings() {
             window.browserAPI.createTab('secure://settings');
+        }
+
+        function openPluginsPage() {
+            window.browserAPI.createTab('secure://settings#plugins');
         }
         
         async function openDownloads() {
@@ -403,7 +408,7 @@
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
             go: true, bookmark: true, newtab: true, tortoggle: true,
-            scan: true, torcheck: true, downloads: true
+            scan: true, torcheck: true, downloads: true, plugins: true
         };
         function applyToolbarConfig() {
             let cfg = {};

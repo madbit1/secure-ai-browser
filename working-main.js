@@ -39,6 +39,18 @@ function escapeHtml(s) {
 }
 
 // Warning interstitial shown when the pre-navigation gate flags a site.
+// Load the shared protection list (same file the backend serves via
+// /plugins and /blocklist for other browsers/tools).
+function loadBlocklist() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8');
+    const data = JSON.parse(raw);
+    return [...new Set(Object.values(data.lists || {}).flat())];
+  } catch (e) {
+    return ['doubleclick.net', 'scorecardresearch.com', 'quantserve.com', 'outbrain.com'];
+  }
+}
+
 function warningPage(url, analysis) {
   const threatRows = (analysis.threats || []).map(t =>
     `<div style="margin:10px 0;padding:10px;background:#2a1618;border-left:4px solid #f85149;border-radius:4px;">
@@ -726,6 +738,16 @@ ipcMain.handle('open-default-apps', () => {
   return true;
 });
 
+// Serve the shared protection list to the renderer (the same file the
+// backend API exposes to other browsers at /plugins and /blocklist)
+ipcMain.handle('plugins:list', () => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8'));
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
 ipcMain.handle('pin-tab', (e, index) => {
   if (index >= 0 && index < tabs.length) {
     tabs[index].pinned = !tabs[index].pinned;
@@ -1220,7 +1242,10 @@ async function setupAdvancedPrivacyProtection() {
   // Enhanced IP protection
   await cookieHandler.enhanceIpProtection(defaultSession);
 
-  // Block tracking and ads (but allow essential functionality)
+  // Block tracking and ads (but allow essential functionality).
+  // Domain list is shared with the backend API (backend/plugin_list.json)
+  // so other browsers can consume the same protection via /blocklist.
+  const blocklist = loadBlocklist();
   defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
     // Kill switch: Tor enabled but unverifiable -> block everything
     if (killSwitchActive) {
@@ -1228,27 +1253,18 @@ async function setupAdvancedPrivacyProtection() {
       return;
     }
 
-    const url = details.url.toLowerCase();
-    
+    let hostname = '';
+    try { hostname = new URL(details.url).hostname; } catch (e) { /* malformed */ }
+
     // Allow all Google domains for search functionality
-    if (url.includes('google.com') || url.includes('gstatic.com') || url.includes('googleapis.com')) {
+    if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
+        hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com')) {
       callback({ cancel: false });
       return;
     }
-    
-    // Block known tracking domains (but not core functionality)
-    const trackingDomains = [
-      'doubleclick.net', 'facebook.com/tr', 'scorecardresearch.com', 
-      'quantserve.com', 'outbrain.com', 'adsystem.amazon.com'
-    ];
-    
-    const isTracking = trackingDomains.some(domain => url.includes(domain));
-    
-    if (isTracking) {
-      callback({ cancel: true });
-    } else {
-      callback({ cancel: false });
-    }
+
+    const isBlocked = blocklist.some(d => hostname === d || hostname.endsWith('.' + d));
+    callback({ cancel: isBlocked });
   });
   
   // Set strict privacy headers

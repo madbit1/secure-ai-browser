@@ -69,6 +69,52 @@ def echo_headers(request: Request):
     return {"headers": dict(request.headers)}
 
 
+# --- Shared protection list API ---
+# The same curated list that powers the app's request blocker, exposed
+# so other browsers/tools can consume it.
+import json as _json
+from pathlib import Path as _Path
+
+_LIST_PATH = _Path(__file__).parent / "plugin_list.json"
+
+
+def _load_list():
+    try:
+        return _json.loads(_LIST_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"lists": {}}
+
+
+@app.get("/plugins")
+def get_plugins():
+    """Full structured protection list (grouped)."""
+    return _load_list()
+
+
+@app.get("/blocklist")
+def get_blocklist():
+    """Flat unique domain list for any blocker to consume."""
+    data = _load_list()
+    domains = sorted({
+        d for group in data.get("lists", {}).values() for d in group
+    })
+    return {"version": data.get("version"), "count": len(domains), "domains": domains}
+
+
+@app.get("/blocklist/hosts")
+def get_blocklist_hosts():
+    """Hosts-file format — importable into other browsers, uBlock custom
+    filters, or DNS-level blockers (pi-hole style)."""
+    data = _load_list()
+    domains = sorted({
+        d for group in data.get("lists", {}).values() for d in group
+    })
+    lines = ["# Secure AI Browser blocklist v%s" % data.get("version", "?")]
+    lines += ["0.0.0.0 " + d for d in domains]
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse("\n".join(lines))
+
+
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", host="127.0.0.1", port=5005, reload=False)
 
