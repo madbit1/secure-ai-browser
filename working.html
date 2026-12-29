@@ -279,6 +279,30 @@
         #favoritesBar.show { display: flex; }
 
         .fav-controls { display: flex; align-items: center; gap: 8px; }
+        .fav-controls button {
+            height: 26px;
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .fav-controls input#favoritesSearch {
+            height: 26px;
+            box-sizing: border-box;
+            margin-left: 4px;
+            padding: 0 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            width: 200px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 12px;
+        }
 
         #favoritesList {
             display: flex;
@@ -331,7 +355,12 @@
         .ql-row .b { font-size: 11px; }
         .ql-hint { color: var(--text-dim); font-size: 11px; padding: 8px 12px; border-top: 1px solid var(--border); }
         .favdd-foot a { color: var(--accent, #58a6ff); font-size: 12px; cursor: pointer; text-decoration: none; }
-        #favAllBtn { background: var(--surface-2, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+        #favAllBtn, #quickLaunchBtn, #favOrganizeBtn {
+            background: var(--surface-2, var(--bg));
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+        #favAllBtn:hover, #quickLaunchBtn:hover, #favOrganizeBtn:hover { border-color: var(--accent); }
 
         .fav-item {
             display: inline-flex;
@@ -396,10 +425,6 @@
             background: var(--success);
             color: #fff;
             border: none;
-            border-radius: 6px;
-            padding: 5px 10px;
-            cursor: pointer;
-            font-size: 12px;
         }
 
         #addFavBtn:hover { filter: brightness(1.15); }
@@ -435,8 +460,8 @@
             <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
             <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit, pin or delete">▾ All</button>
             <button id="quickLaunchBtn" onclick="openQuickLaunch()" title="Quick launcher — pinned & most-visited favorites (Ctrl+K)">⚡</button>
-            <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
-            <button onclick="showFavoritesManager()" title="Organize favorites">⚙️</button>
+            <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none;">
+            <button id="favOrganizeBtn" onclick="showFavoritesManager()" title="Organize favorites">⚙️</button>
         </div>
         <div id="favoritesList"></div>
     </div>
