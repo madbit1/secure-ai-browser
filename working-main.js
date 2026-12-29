@@ -245,11 +245,15 @@ function createWindow() {
 
 let chromeOverlay = 0; // >0 while a chrome-level modal is open
 let chromeSheetHeight = 0; // safety sheet slides in under the toolbar
+// The chrome doc measures its own height and pushes it over IPC — a fixed
+// constant breaks the moment the toolbar wraps or the favorites bar toggles
+// (the view then overlaps chrome and swallows clicks).
+let chromeHeightPx = 140;
 
 function layoutActiveView() {
   if (activeTabIndex >= 0 && tabs[activeTabIndex] && mainWindow) {
     const bounds = mainWindow.getContentBounds();
-    const y = 140 + chromeSheetHeight;
+    const y = chromeHeightPx + chromeSheetHeight;
     tabs[activeTabIndex].view.setBounds({
       x: 0,
       y,
@@ -1528,6 +1532,12 @@ ipcMain.handle('chrome-sheet', (_e, px) => {
   chromeSheetHeight = Math.max(0, Math.min(400, Number(px) || 0));
   if (chromeOverlay === 0) layoutActiveView();
   return chromeSheetHeight;
+});
+
+ipcMain.handle('chrome-height', (_e, px) => {
+  chromeHeightPx = Math.max(60, Math.min(500, Number(px) || 140));
+  if (chromeOverlay === 0) layoutActiveView();
+  return chromeHeightPx;
 });
 
 // --- Site safety votes (local backend, aggregation-ready API) ---

@@ -55,6 +55,7 @@ const browserAPI = {
   setDownloadFolder: () => ipcRenderer.invoke('set-download-folder'),
   
   setChromeOverlay: (on) => ipcRenderer.invoke('chrome-overlay', on),
+  chromeHeight: (px) => ipcRenderer.invoke('chrome-height', px),
   importBrowserBookmarks: () => ipcRenderer.invoke('import-browser-bookmarks'),
   openDefaultApps: () => ipcRenderer.invoke('open-default-apps'),
   pluginsList: () => ipcRenderer.invoke('plugins:list'),

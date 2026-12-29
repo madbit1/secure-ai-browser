@@ -669,6 +669,19 @@
             go: true, bookmark: true, newtab: true, tortoggle: true,
             scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true, help: true
         };
+        // Chrome height is pushed to the main process so the BrowserView is
+        // laid out below the REAL chrome — not a hardcoded 140px. Must fire on
+        // wrap (resize), favorites-bar toggles and toolbar visibility changes.
+        function reportChromeHeight() {
+            if (!window.browserAPI || !window.browserAPI.chromeHeight) return;
+            const h =
+                document.getElementById('toolbar').offsetHeight +
+                document.getElementById('tabs').offsetHeight +
+                document.getElementById('favoritesBar').offsetHeight;
+            window.browserAPI.chromeHeight(h);
+        }
+        window.addEventListener('resize', reportChromeHeight);
+
         function applyToolbarConfig() {
             let cfg = {};
             try { cfg = JSON.parse(localStorage.getItem('browser-toolbar') || '{}'); } catch (e) {}
@@ -676,6 +689,7 @@
             document.querySelectorAll('[data-tb]').forEach(el => {
                 el.style.display = cfg[el.dataset.tb] === false ? 'none' : '';
             });
+            reportChromeHeight();
         }
         applyToolbarConfig();
         window.addEventListener('storage', e => {
@@ -688,6 +702,7 @@
                         document.getElementById('favoritesBar').classList.toggle('show', favoritesBarVisible);
                         syncFavSearchVisibility();
                         if (favoritesBarVisible) updateFavoritesList();
+                        reportChromeHeight();
                     }
                     if (s.darkMode !== undefined) {
                         darkMode = !!s.darkMode;
@@ -1297,6 +1312,7 @@
             }
             syncFavSearchVisibility();
             saveSettings();
+            reportChromeHeight();
         }
 
         // Search stays visible whenever the bar is — a huge list needs a
@@ -1434,6 +1450,8 @@
         window.addEventListener('load', () => {
             loadSettings();
             loadFavorites();
+            reportChromeHeight();
+            setTimeout(reportChromeHeight, 300); // post-layout settle
             
             // Add a default favorite if none exist
             if (favorites.length === 0) {
