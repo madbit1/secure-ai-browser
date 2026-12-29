@@ -50,14 +50,16 @@
         }
 
         .settings-container {
-            max-width: 860px;
-            margin: 0 auto;
+            max-width: none;
+            margin: 0;
+            min-height: 100vh;
+            box-sizing: border-box;
             background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+            border: none;
             overflow: hidden;
         }
+
+        .settings-content { max-width: none; margin: 0; }
 
         .settings-header {
             background: linear-gradient(135deg, #0d1117 0%, #161b22 60%, #1f2937 100%);
@@ -1489,10 +1491,10 @@
                         <button class="btn success" data-act="save">Save</button>
                     </div>
                 </div>`;
-            const close = () => {
-                topmostDialog(overlay).remove();
-                if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(false);
-            };
+            // NB: this dialog renders INSIDE the settings BrowserView —
+            // it already fills the whole tab. Do NOT call setChromeOverlay
+            // here: that collapses this very view and hides the dialog.
+            const close = () => topmostDialog(overlay).remove();
             overlay.querySelector('[data-act="x"]').onclick = close;
             overlay.querySelector('[data-act="cancel"]').onclick = close;
             overlay.querySelector('[data-act="save"]').onclick = async () => {
@@ -1511,7 +1513,6 @@
                 showNotification('Card saved to wallet', 'success');
             };
             document.body.appendChild(overlay);
-            if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(true);
         }
 
         // --- Extensions ---
