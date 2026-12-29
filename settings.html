@@ -1557,7 +1557,7 @@
                     if (detail.category) {
                         // Full audit format
                         output += `<div style="margin: 8px 0; padding: 8px; background: var(--surface-2); border-left: 4px solid var(--accent);">`;
-                        output += `<strong>${detail.category}</strong>: ${detail.score}/100<br>`;
+                        output += `<strong>${detail.category}</strong>: ${typeof detail.score === 'number' ? detail.score + '/100' : detail.score}<br>`;
                         output += `${detail.description}`;
                         output += `</div>`;
                     } else {

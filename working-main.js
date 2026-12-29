@@ -745,13 +745,25 @@ async function scanWebsiteForThreats(url, webContents) {
   }
 }
 
-// Verify the fingerprint shield is live on the current page
+// Pick a real web page to probe: the active tab if external, else the
+// first external tab. Internal pages (secure://settings etc.) get the app
+// API instead of the privacy shield, so probing them is a false negative.
+function findProbeWebContents() {
+  const external = wc => /^https?:/.test(wc.getURL() || '');
+  if (activeTabIndex >= 0 && tabs[activeTabIndex] &&
+      external(tabs[activeTabIndex].view.webContents)) {
+    return tabs[activeTabIndex].view.webContents;
+  }
+  const tab = tabs.find(t => external(t.view.webContents));
+  return tab ? tab.view.webContents : null;
+}
+
+// Verify the fingerprint shield is live on a real page.
+// Returns true/false, or null when no external page is open to test.
 async function probeFingerprintShield() {
   try {
-    if (activeTabIndex < 0 || !tabs[activeTabIndex]) return false;
-    const wc = tabs[activeTabIndex].view.webContents;
-    const url = wc.getURL() || '';
-    if (url.startsWith('secure://') || url.startsWith('data:')) return false;
+    const wc = findProbeWebContents();
+    if (!wc) return null;
     return await wc.executeJavaScript(
       `window.__fpShield === ${JSON.stringify(fpSeed.slice(0, 8))}`
     );
@@ -763,12 +775,9 @@ async function probeFingerprintShield() {
 // Probe the live page for real fingerprint surface values
 async function probeFingerprintingDetails() {
   const fail = (check, description) => [{ check, status: 'FAIL', description }];
-  if (activeTabIndex < 0 || !tabs[activeTabIndex]) {
-    return fail('Fingerprinting Probe', '❌ No active tab — open a website and retry');
-  }
-  const wc = tabs[activeTabIndex].view.webContents;
-  if ((wc.getURL() || '').startsWith('secure://')) {
-    return fail('Fingerprinting Probe', '❌ Internal page — open a website tab and retry');
+  const wc = findProbeWebContents();
+  if (!wc) {
+    return fail('Fingerprinting Probe', '⚠️ No website open — open a site tab and retry');
   }
   try {
     const p = await wc.executeJavaScript(`(() => {
@@ -996,24 +1005,28 @@ async function runSecurityTest(testType) {
           desc: 'Domain reputation, content and script analysis active'
         },
         {
-          name: 'Anti-Fingerprinting', pass: fpActive,
-          desc: fpActive ? 'Shield confirmed live on current page' : 'Shield not detected on current page'
+          name: 'Anti-Fingerprinting', pass: fpActive === true, na: fpActive === null,
+          desc: fpActive === null
+            ? 'No website open — open a site to verify the shield'
+            : (fpActive ? 'Shield confirmed live on ' + 'a web page' : 'Shield not detected on tested page')
         },
         {
           name: 'DNS Security', pass: torEnabled,
           desc: torEnabled ? 'Remote DNS via SOCKS5' : 'Local DNS — resolver sees all lookups'
         }
       ];
-      const passCount = categories.filter(c => c.pass).length;
+      const scored = categories.filter(c => !c.na);
+      const passCount = scored.filter(c => c.pass).length;
       results.details = categories.map(c => ({
         category: c.name,
-        score: c.pass ? 100 : 0,
-        description: (c.pass ? '✅ ' : '❌ ') + c.desc
+        score: c.na ? 'N/A' : (c.pass ? 100 : 0),
+        description: (c.na ? '⚠️ ' : c.pass ? '✅ ' : '❌ ') + c.desc
       }));
       results.details.push({
         category: 'Overall Security',
-        score: Math.round((passCount / categories.length) * 100),
-        description: `${passCount}/${categories.length} protections verified`
+        score: Math.round((passCount / scored.length) * 100),
+        description: `${passCount}/${scored.length} protections verified` +
+          (categories.length !== scored.length ? ` (${categories.length - scored.length} not testable)` : '')
       });
       break;
     }
