@@ -241,8 +241,10 @@
             <div class="nav-item" onclick="showSection('tor')">🧅 Tor</div>
             <div class="nav-item" onclick="showSection('ai')">🤖 AI Protection</div>
             <div class="nav-item" onclick="showSection('vault')">🔐 Password Vault</div>
+            <div class="nav-item" onclick="showSection('wallet')">💳 Card Wallet</div>
             <div class="nav-item" onclick="showSection('favorites')">⭐ Favorites</div>
             <div class="nav-item" onclick="showSection('plugins')">🧩 Protection List</div>
+            <div class="nav-item" onclick="showSection('extensions')">📦 Extensions</div>
             <div class="nav-item" onclick="showSection('tests')">🧪 Tests</div>
         </div>
         
@@ -557,7 +559,61 @@
                     </div>
                 </div>
             </div>
-            
+
+            <!-- Card Wallet (separate password, stricter than the vault) -->
+            <div id="wallet" class="section">
+                <div class="setting-group">
+                    <h3>💳 Card Wallet</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Wallet Status</div>
+                            <div class="setting-description">Separate encryption, auto-locks 3 minutes after unlock; card numbers stay masked</div>
+                        </div>
+                        <span id="walletStatus" class="status-indicator status-disconnected">Locked</span>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Unlock Wallet</div>
+                            <div class="setting-description">Enter the wallet password (8+ characters; first entry creates the wallet)</div>
+                        </div>
+                        <div>
+                            <input type="password" id="walletPassword" class="text-input" placeholder="Wallet password" style="margin-right: 5px;">
+                            <button class="btn" onclick="unlockWallet()">Unlock</button>
+                            <button class="btn" onclick="lockWallet()" style="margin-left: 5px;">Lock</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Add Card</div>
+                            <div class="setting-description">Cards are only fillable while the wallet is unlocked</div>
+                        </div>
+                        <button class="btn success" onclick="showAddCardDialog()">+ Add Card</button>
+                    </div>
+                </div>
+                <div class="setting-group" id="cardListGroup" style="display: none;">
+                    <h3>💳 Stored Cards</h3>
+                    <div id="cardList" style="max-height: 300px; overflow-y: auto;"></div>
+                </div>
+            </div>
+
+            <!-- Extensions (.secx — our own format) -->
+            <div id="extensions" class="section">
+                <div class="setting-group">
+                    <h3>📦 Extensions</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Install Extension</div>
+                            <div class="setting-description">Install a .secx file — JSON with name, matches (URL globs), and code; runs on matching pages</div>
+                        </div>
+                        <button class="btn success" onclick="installExtension()">Install .secx</button>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div class="setting-label">Installed Extensions</div>
+                        <div id="extList" style="margin-top: 10px;"></div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Favorites -->
             <div id="favorites" class="section">
                 <div class="setting-group">
@@ -1284,6 +1340,190 @@
         function showVaultManager() {
             showNotification('Advanced vault management coming soon!', 'info');
         }
+
+        // --- Card wallet ---
+        let walletUnlocked = false;
+        let storedCards = [];
+
+        async function refreshWalletStatus() {
+            const api = window.browserAPI;
+            if (!api || !api.walletStatus) return;
+            const s = await api.walletStatus();
+            walletUnlocked = !!(s && s.unlocked);
+            const el = document.getElementById('walletStatus');
+            if (!s.initialized) {
+                el.textContent = 'Not created'; el.className = 'status-indicator status-disconnected';
+            } else if (s.unlocked) {
+                el.textContent = 'Unlocked'; el.className = 'status-indicator status-connected';
+            } else {
+                el.textContent = 'Locked'; el.className = 'status-indicator status-disconnected';
+            }
+            await loadCardList();
+        }
+
+        async function unlockWallet() {
+            const api = window.browserAPI;
+            if (!api || !api.walletUnlock) { uiAlert('Wallet unavailable'); return; }
+            const pw = document.getElementById('walletPassword').value;
+            if (pw.length < 8) { uiAlert('Wallet password must be at least 8 characters'); return; }
+            const status = await api.walletStatus();
+            let result;
+            if (!status.initialized) {
+                const ok = await uiConfirm('Create a new card wallet with this password? (8+ characters)');
+                if (!ok) return;
+                result = await api.walletInit(pw);
+            } else {
+                result = await api.walletUnlock(pw);
+            }
+            if (result && result.ok) {
+                document.getElementById('walletPassword').value = '';
+                await refreshWalletStatus();
+                showNotification('Wallet unlocked (auto-locks in 3 minutes)', 'success');
+            } else {
+                uiAlert((result && result.error) || 'Unlock failed');
+            }
+        }
+
+        async function lockWallet() {
+            if (window.browserAPI && window.browserAPI.walletLock) await window.browserAPI.walletLock();
+            await refreshWalletStatus();
+            showNotification('Wallet locked', 'info');
+        }
+
+        async function loadCardList() {
+            const api = window.browserAPI;
+            const group = document.getElementById('cardListGroup');
+            const list = document.getElementById('cardList');
+            if (!api || !api.walletList) return;
+            const res = await api.walletList();
+            if (!res.ok) { group.style.display = 'none'; storedCards = []; return; }
+            storedCards = res.items;
+            group.style.display = 'block';
+            list.innerHTML = storedCards.length ? '' :
+                '<div class="setting-description">No cards stored.</div>';
+            storedCards.forEach(c => {
+                const row = document.createElement('div');
+                row.className = 'password-item';
+                row.innerHTML = `
+                    <div style="flex:1">
+                        <div style="font-weight:600">${escapeHtml(c.label)} — ${c.brand} •••• ${c.last4}</div>
+                        <div class="setting-description">${escapeHtml(c.name)} ${c.expiry ? '· exp ' + escapeHtml(c.expiry) : ''}</div>
+                    </div>
+                    <button class="btn" data-act="reveal">Reveal</button>
+                    <button class="btn" data-act="del" style="margin-left:5px">Delete</button>`;
+                row.querySelector('[data-act="reveal"]').onclick = () => revealCard(c.id);
+                row.querySelector('[data-act="del"]').onclick = async () => {
+                    if (await uiConfirm(`Delete ${c.brand} •••• ${c.last4}?`)) {
+                        await api.walletDelete(c.id);
+                        await loadCardList();
+                    }
+                };
+                list.appendChild(row);
+            });
+        }
+
+        async function revealCard(id) {
+            const api = window.browserAPI;
+            const pw = await uiPrompt('Wallet password to reveal card:', '', true);
+            if (pw == null) return;
+            const res = await api.walletReveal(id, pw);
+            if (!res.ok) { uiAlert(res.error || 'Reveal failed'); return; }
+            const c = res.card;
+            uiAlert(`💳 ${c.label || 'Card'}\n\nNumber: ${c.number}\nName: ${c.name || '—'}\nExpiry: ${c.expiry || '—'}\nCVV: ${c.cvv || '—'}`);
+        }
+
+        function showAddCardDialog() {
+            if (!walletUnlocked) { uiAlert('Unlock the wallet first'); return; }
+            const overlay = document.createElement('div');
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99998;display:flex;align-items:center;justify-content:center;';
+            overlay.innerHTML = `
+                <div style="background:var(--card-bg);padding:25px;border-radius:10px;width:400px;border:1px solid var(--border);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;">
+                        <h3 style="margin:0;color:var(--text)">💳 Add Card</h3>
+                        <button class="btn" data-act="x">✕</button>
+                    </div>
+                    <input id="cardLabel" class="text-input" placeholder="Label (e.g. Personal Visa)" style="width:100%;margin-bottom:8px;">
+                    <input id="cardNumber" class="text-input" placeholder="Card number" inputmode="numeric" style="width:100%;margin-bottom:8px;">
+                    <input id="cardName" class="text-input" placeholder="Name on card" style="width:100%;margin-bottom:8px;">
+                    <div style="display:flex;gap:8px;">
+                        <input id="cardExpiry" class="text-input" placeholder="MM/YY" style="flex:1;">
+                        <input id="cardCvv" class="text-input" type="password" placeholder="CVV" maxlength="4" style="width:90px;">
+                    </div>
+                    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px;">
+                        <button class="btn" data-act="cancel">Cancel</button>
+                        <button class="btn success" data-act="save">Save</button>
+                    </div>
+                </div>`;
+            const close = () => {
+                topmostDialog(overlay).remove();
+                if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(false);
+            };
+            overlay.querySelector('[data-act="x"]').onclick = close;
+            overlay.querySelector('[data-act="cancel"]').onclick = close;
+            overlay.querySelector('[data-act="save"]').onclick = async () => {
+                const number = overlay.querySelector('#cardNumber').value.replace(/\s/g, '');
+                if (!/^\d{12,19}$/.test(number)) { uiAlert('Enter a valid card number'); return; }
+                const res = await window.browserAPI.walletAdd({
+                    label: overlay.querySelector('#cardLabel').value.trim() || 'Card',
+                    number,
+                    name: overlay.querySelector('#cardName').value.trim(),
+                    expiry: overlay.querySelector('#cardExpiry').value.trim(),
+                    cvv: overlay.querySelector('#cardCvv').value.trim()
+                });
+                if (!res.ok) { uiAlert(res.error || 'Save failed'); return; }
+                close();
+                await loadCardList();
+                showNotification('Card saved to wallet', 'success');
+            };
+            document.body.appendChild(overlay);
+            if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(true);
+        }
+
+        // --- Extensions ---
+        async function loadExtensionsList() {
+            const api = window.browserAPI;
+            const list = document.getElementById('extList');
+            if (!api || !api.extList || !list) return;
+            const exts = await api.extList();
+            list.innerHTML = exts.length ? '' : '<div class="setting-description">No extensions installed. .secx files are JSON: { name, matches: ["*://*.example.com/*"], code }</div>';
+            exts.forEach(ext => {
+                const row = document.createElement('div');
+                row.className = 'password-item';
+                row.innerHTML = `
+                    <div style="flex:1">
+                        <div style="font-weight:600">${escapeHtml(ext.name)} <span class="setting-description">v${escapeHtml(ext.version)}</span></div>
+                        <div class="setting-description">${escapeHtml(ext.description || '')}</div>
+                    </div>
+                    <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle"></div>
+                    <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
+                row.querySelector('[data-act="toggle"]').onclick = async (e) => {
+                    const r = await api.extToggle(ext.id);
+                    if (r.ok) e.target.classList.toggle('active', r.enabled);
+                };
+                row.querySelector('[data-act="del"]').onclick = async () => {
+                    if (await uiConfirm(`Remove extension "${ext.name}"?`)) {
+                        await api.extRemove(ext.id);
+                        await loadExtensionsList();
+                    }
+                };
+                list.appendChild(row);
+            });
+        }
+
+        async function installExtension() {
+            const api = window.browserAPI;
+            if (!api || !api.extInstall) { uiAlert('Extensions unavailable'); return; }
+            const res = await api.extInstall();
+            if (res.ok) {
+                showNotification(`Extension "${res.name}" installed`, 'success');
+                await loadExtensionsList();
+            } else if (res.error !== 'cancelled') {
+                uiAlert(res.error || 'Install failed');
+            }
+        }
+
+        refreshWalletStatus();
+        loadExtensionsList();
 
         // Populate recovery email field when the page loads
         (async function initVaultInfo() {

@@ -592,6 +592,11 @@
                 showFavoriteNotification(`❌ Download failed: ${data.filename}`);
             }
         });
+
+        // Security scheduler + login capture events
+        window.browserAPI.onSecEvent && window.browserAPI.onSecEvent((ev) => {
+            showFavoriteNotification(ev.message || 'Security event');
+        });
         
         function updateSecurityStatus(analysis) {
             const aiStatus = document.getElementById('aiStatus');

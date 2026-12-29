@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -303,9 +303,15 @@ function createTab(url = 'https://google.com') {
   view.webContents.on('did-navigate', (e, newUrl) => {
     tabs[activeTabIndex].url = newUrl;
     mainWindow.webContents.send('url-changed', newUrl);
-    
+
     // Real-time threat analysis
     scanWebsiteForThreats(newUrl, view.webContents);
+  });
+
+  // .secx extensions run in the page's main world on dom-ready
+  view.webContents.on('dom-ready', () => {
+    const u = view.webContents.getURL();
+    if (/^https?:/i.test(u)) runExtensionsFor(view.webContents, u);
   });
   
   view.webContents.on('did-finish-load', async () => {
@@ -639,9 +645,9 @@ ipcMain.handle('tor-disable', async () => {
 });
 ipcMain.handle('tor-status', async () => await getTorStatus());
 ipcMain.handle('tor-verify', async () => await verifyTor());
-ipcMain.handle('tor-verify-deep', async () => {
-  // Prove the proxy works: fetch our real IP through a separate unproxied
-  // session and compare it to what the world sees through the Tor session.
+// Prove the proxy works: fetch our real IP through a separate unproxied
+// session and compare it to what the world sees through the Tor session.
+async function torDeepVerify() {
   const out = { torEnabled, killSwitchActive };
   try {
     const direct = session.fromPartition('direct-probe');
@@ -653,6 +659,7 @@ ipcMain.handle('tor-verify-deep', async () => {
   }
   const verify = await verifyTor();
   out.tor = verify;
+  out.verified = !!verify.isTor;
   if (verify.isTor && verify.ip) lastExitIp = verify.ip;
   try {
     const res = await session.defaultSession.fetch('https://ip-api.com/json/?fields=query,country,isp');
@@ -662,7 +669,8 @@ ipcMain.handle('tor-verify-deep', async () => {
     out.exitGeo = null;
   }
   return out;
-});
+}
+ipcMain.handle('tor-verify-deep', async () => await torDeepVerify());
 ipcMain.handle('tor-new-identity', async () => {
   if (!torEnabled) return { success: false, error: 'Tor is not enabled' };
   const r = await rotateIdentity();
@@ -699,6 +707,237 @@ ipcMain.handle('vault:requestPasswordReset', async () => (await getVault()).requ
 ipcMain.handle('vault:resetWithSecret', async (_e, { secretKey, newMasterPassword }) =>
   (await getVault()).resetWithSecret({ secretKey, newMasterPassword }));
 ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecoveryInfo());
+
+// --- Card wallet (separate password, masked by default, 3-min window) ---
+ipcMain.handle('wallet:init', async (_e, { walletPassword }) =>
+  (await getVault()).initWallet({ walletPassword }));
+ipcMain.handle('wallet:unlock', async (_e, { walletPassword }) =>
+  (await getVault()).unlockWallet({ walletPassword }));
+ipcMain.handle('wallet:lock', async () => (await getVault()).lockWallet());
+ipcMain.handle('wallet:status', async () => (await getVault()).walletStatus());
+ipcMain.handle('wallet:add', async (_e, card) => (await getVault()).addCard(card));
+ipcMain.handle('wallet:list', async () => (await getVault()).listCards());
+ipcMain.handle('wallet:reveal', async (_e, { id, walletPassword }) =>
+  (await getVault()).revealCard({ id, walletPassword }));
+ipcMain.handle('wallet:cardData', async (_e, id) => (await getVault()).cardData(id));
+ipcMain.handle('wallet:delete', async (_e, id) => (await getVault()).deleteCard(id));
+
+// --- Quick-login store: reuse the unlocked vault for site credentials ---
+// Entries are {title, url, username, password} — match on url hostname.
+function hostOf(u) {
+  try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ''; }
+}
+
+ipcMain.handle('login:forHost', async (_e, host) => {
+  const res = await (await getVault()).listEntries();
+  if (!res.ok) return { ok: false, items: [] };
+  const items = res.items
+    .filter(e => hostOf(e.url) === String(host || '').toLowerCase())
+    .map(e => ({ id: e.id, title: e.title || host, username: e.username }));
+  return { ok: true, items };
+});
+
+ipcMain.handle('login:fillData', async (_e, id) => {
+  const res = await (await getVault()).listEntries();
+  if (!res.ok) return { ok: false, error: res.error || 'Vault locked' };
+  const entry = res.items.find(e => e.id === id);
+  if (!entry) return { ok: false, error: 'Not found' };
+  return { ok: true, username: entry.username, password: entry.password };
+});
+
+// Called by the page preload when a login form is submitted
+ipcMain.handle('login:capture', async (_e, { host, username, password }) => {
+  const vault = await getVault();
+  const res = await vault.listEntries();
+  if (!res.ok) return { ok: false, saved: false, reason: 'Vault locked' };
+  const h = String(host || '').toLowerCase();
+  const existing = res.items.find(e => hostOf(e.url) === h && e.username === username);
+  if (existing) {
+    if (existing.password === password) return { ok: true, saved: false, reason: 'already stored' };
+    await vault.deleteEntry(existing.id);
+    await vault.addEntry({ title: h, url: 'https://' + h, username, password, created: new Date().toISOString() });
+    if (mainWindow) mainWindow.webContents.send('sec-event', { message: `🔐 Login updated for ${h}`, type: 'success' });
+    return { ok: true, saved: true, updated: true };
+  }
+  await vault.addEntry({ title: h, url: 'https://' + h, username, password, created: new Date().toISOString() });
+  if (mainWindow) mainWindow.webContents.send('sec-event', { message: `🔐 Login saved for ${h}`, type: 'success' });
+  return { ok: true, saved: true };
+});
+
+// --- .secx extensions: our own single-file format -----------------------
+// A .secx file is JSON: { name, version, description, matches: [glob],
+// code: "js string" }. Enabled code runs in the page's main world on
+// dom-ready for matching URLs — our own engine, no Chrome MV plumbing.
+const extensionsDir = () => path.join(app.getPath('userData'), 'extensions');
+let extensions = [];
+
+function secxGlobToRegExp(glob) {
+  // "scheme://host/path", each part may contain * wildcards
+  const m = String(glob).match(/^([^:]*):\/\/([^/]*)(\/.*)?$/);
+  if (!m) return /^a^/; // never matches
+  const esc = s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  const scheme = m[1] === '*' ? 'https?' : esc(m[1]);
+  const host = esc(m[2] || '*');
+  const p = m[3] ? esc(m[3]) : '.*';
+  return new RegExp(`^${scheme}:\\/\\/${host}${p === '.*' ? '.*' : p}$`, 'i');
+}
+
+function loadExtensions() {
+  extensions = [];
+  try {
+    const dir = extensionsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.secx'))) {
+      try {
+        const ext = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        if (!ext.name || !ext.code) continue;
+        extensions.push({
+          id: f,
+          name: ext.name,
+          version: ext.version || '1.0',
+          description: ext.description || '',
+          enabled: ext.enabled !== false,
+          matchers: (Array.isArray(ext.matches) && ext.matches.length ? ext.matches : ['*://*/*']).map(secxGlobToRegExp),
+          code: String(ext.code)
+        });
+      } catch (e) { /* malformed .secx — skip */ }
+    }
+  } catch (e) { /* no extensions dir */ }
+}
+
+function persistExtension(ext) {
+  const file = path.join(extensionsDir(), ext.id);
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data.enabled = ext.enabled;
+    fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  } catch (e) { /* best effort */ }
+}
+
+function runExtensionsFor(wc, url) {
+  for (const ext of extensions) {
+    if (!ext.enabled || !ext.matchers.some(r => r.test(url))) continue;
+    wc.executeJavaScript(`(function(){\n${ext.code}\n})()`)
+      .catch(e => console.log(`[ext:${ext.name}] ${e.message}`));
+  }
+}
+
+ipcMain.handle('ext:list', () =>
+  extensions.map(({ id, name, version, description, enabled }) => ({ id, name, version, description, enabled })));
+
+ipcMain.handle('ext:install', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    filters: [{ name: 'Secure Browser Extension', extensions: ['secx'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, error: 'cancelled' };
+  try {
+    const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (!data.name || !data.code) return { ok: false, error: 'Invalid .secx: needs name + code' };
+    const id = data.name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase() + '.secx';
+    fs.mkdirSync(extensionsDir(), { recursive: true });
+    data.enabled = true;
+    fs.writeFileSync(path.join(extensionsDir(), id), JSON.stringify(data, null, 2));
+    loadExtensions();
+    return { ok: true, name: data.name };
+  } catch (e) {
+    return { ok: false, error: 'Not a valid .secx file' };
+  }
+});
+
+ipcMain.handle('ext:toggle', (_e, id) => {
+  const ext = extensions.find(x => x.id === id);
+  if (!ext) return { ok: false };
+  ext.enabled = !ext.enabled;
+  persistExtension(ext);
+  return { ok: true, enabled: ext.enabled };
+});
+
+ipcMain.handle('ext:remove', (_e, id) => {
+  const file = path.join(extensionsDir(), id);
+  try { fs.unlinkSync(file); } catch (e) { /* already gone */ }
+  extensions = extensions.filter(x => x.id !== id);
+  return { ok: true };
+});
+
+// --- Scheduled security checks ------------------------------------------
+// Quick pass every 60s: cheap invariants (silent when healthy).
+// Deep check when the system has been idle >2min (max once per 30min):
+// vault integrity, blocklist integrity, Tor path if enabled.
+let lastDeepCheck = 0;
+let lastCheckResult = null;
+
+async function quickSecurityPass() {
+  const issues = [];
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8'));
+    const count = Object.values(list.groups || {}).reduce((n, g) => n + (g.domains || []).length, 0);
+    if (count === 0) issues.push('protection list empty');
+  } catch (e) { issues.push('protection list unreadable'); }
+  if (activeTabIndex >= 0 && tabs[activeTabIndex]) {
+    const t = tabs[activeTabIndex];
+    if (/^https?:/i.test(t.url || '')) {
+      try {
+        const shielded = await t.view.webContents.executeJavaScript('!!window.__fpShield');
+        if (!shielded) issues.push('fingerprint shield missing on active page');
+      } catch (e) { /* page mid-navigation */ }
+    }
+  }
+  try { await axios.get(`${BACKEND_URL}/health`, { timeout: 3000 }); }
+  catch (e) { issues.push('backend unreachable'); }
+  if (issues.length && mainWindow) {
+    mainWindow.webContents.send('sec-event', {
+      message: `⚠️ Quick check: ${issues.join('; ')}`, type: 'warn', kind: 'quick', issues
+    });
+  }
+  lastCheckResult = { kind: 'quick', at: Date.now(), issues };
+}
+
+async function deepSecurityCheck() {
+  const res = { kind: 'deep', at: Date.now(), checks: {} };
+  res.checks.vault = await (await getVault()).verifyIntegrity();
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8');
+    const list = JSON.parse(raw);
+    res.checks.blocklist = {
+      hash: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16),
+      domains: Object.values(list.groups || {}).reduce((n, g) => n + (g.domains || []).length, 0)
+    };
+  } catch (e) { res.checks.blocklist = { error: e.message }; }
+  res.checks.extensions = { total: extensions.length, enabled: extensions.filter(x => x.enabled).length };
+  res.checks.trustedHosts = trustedHosts.size;
+  if (torEnabled) {
+    try { res.checks.tor = await torDeepVerify(); }
+    catch (e) { res.checks.tor = { error: e.message }; }
+  }
+  lastDeepCheck = Date.now();
+  lastCheckResult = res;
+  const problems = Object.entries(res.checks)
+    .filter(([, v]) => v && (v.vault === 'corrupt' || v.wallet === 'corrupt' || v.error || (v.verified === false)));
+  if (mainWindow) {
+    mainWindow.webContents.send('sec-event', {
+      kind: 'deep',
+      type: problems.length ? 'warn' : 'success',
+      message: problems.length
+        ? `🛡️ Deep check: ${problems.map(([k]) => k).join(', ')} need attention`
+        : '🛡️ Deep check passed (vault, blocklist, extensions' + (torEnabled ? ', Tor' : '') + ')',
+      result: res
+    });
+  }
+}
+
+function startSecurityScheduler() {
+  setInterval(quickSecurityPass, 60 * 1000);
+  setInterval(() => {
+    const idle = powerMonitor.getSystemIdleTime();
+    if (idle > 120 && Date.now() - lastDeepCheck > 30 * 60 * 1000) {
+      deepSecurityCheck();
+    }
+  }, 60 * 1000);
+}
+
+ipcMain.handle('sec:lastCheck', () => lastCheckResult);
+ipcMain.handle('sec:deepCheckNow', () => { deepSecurityCheck(); return true; });
 
 ipcMain.handle('run-security-test', async (e, testType) => {
   return await runSecurityTest(testType);
@@ -1348,6 +1587,8 @@ async function setupAdvancedPrivacyProtection() {
 app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
+  loadExtensions();
+  startSecurityScheduler();
   createWindow();
 });
 

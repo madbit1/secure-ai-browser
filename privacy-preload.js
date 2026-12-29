@@ -5,7 +5,7 @@
  * pushes the shield into the main world before page scripts run.
  * Exposes no application API to the page.
  */
-const { webFrame } = require('electron');
+const { webFrame, ipcRenderer } = require('electron');
 
 const seedArg = process.argv.find(a => a.startsWith('--fp-seed='));
 const SEED = seedArg ? seedArg.slice('--fp-seed='.length) : 'default-seed';
@@ -240,3 +240,119 @@ const script = `(function () {
 webFrame.executeJavaScript(script)
   .then(() => console.log('fp-shield injected, seed=' + SEED.slice(0, 8)))
   .catch(err => console.error('fp-shield injection failed: ' + err.message));
+
+// --- Quick-login + card autofill -----------------------------------------
+// Runs in the isolated world: we can see the DOM and call IPC, but the
+// page itself gets no handle on any of this. Credentials only leave the
+// vault into page fields on an explicit user click.
+function nativeSet(el, value) {
+  const setter = Object.getOwnPropertyDescriptor(
+    (el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement).prototype,
+    'value'
+  ).set;
+  setter.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function userFieldOf(scope) {
+  return scope.querySelector(
+    'input[autocomplete*="username" i], input[type="email"], ' +
+    'input[name*="user" i], input[id*="user" i], input[name*="email" i], ' +
+    'input[name*="login" i], input[type="text"]'
+  );
+}
+
+function makeBadge(text, onPick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.style.cssText = 'position:absolute;z-index:2147483647;background:#161b22;color:#58a6ff;' +
+    'border:1px solid #58a6ff;border-radius:6px;padding:2px 8px;font:12px sans-serif;cursor:pointer;';
+  b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); onPick(b); });
+  return b;
+}
+
+function placeNear(el, node) {
+  const r = el.getBoundingClientRect();
+  node.style.left = (r.left + window.scrollX) + 'px';
+  node.style.top = (r.bottom + window.scrollY + 4) + 'px';
+  document.body.appendChild(node);
+  setTimeout(() => node.remove(), 15000);
+}
+
+function fillLogin(pwField, item) {
+  ipcRenderer.invoke('login:fillData', item.id).then(res => {
+    if (!res.ok) return;
+    const scope = pwField.form || document;
+    const user = userFieldOf(scope);
+    if (user) nativeSet(user, res.username);
+    nativeSet(pwField, res.password);
+  });
+}
+
+function initAutofill() {
+  const host = location.hostname.toLowerCase();
+
+  // Capture credentials on login-form submit → vault (if unlocked)
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!form || !form.querySelector) return;
+    const pw = form.querySelector('input[type="password"]');
+    if (!pw || !pw.value) return;
+    const user = userFieldOf(form);
+    ipcRenderer.invoke('login:capture', {
+      host, username: user ? user.value : '', password: pw.value
+    }).catch(() => {});
+  }, true);
+
+  // Offer quick fill when the vault has credentials for this host
+  const pwField = document.querySelector('input[type="password"]');
+  if (pwField) {
+    ipcRenderer.invoke('login:forHost', host).then(res => {
+      if (!res.ok || !res.items.length) return;
+      if (res.items.length === 1) {
+        placeNear(pwField, makeBadge(`🔐 ${res.items[0].username}`, () => fillLogin(pwField, res.items[0])));
+      } else {
+        const menu = document.createElement('div');
+        menu.style.cssText = 'position:absolute;z-index:2147483647;display:flex;flex-direction:column;gap:2px;';
+        res.items.forEach(item => menu.appendChild(makeBadge(`🔐 ${item.username}`, () => fillLogin(pwField, item))));
+        placeNear(pwField, menu);
+      }
+    }).catch(() => {});
+  }
+
+  // Card fields → offer wallet fill (only while wallet is unlocked)
+  const ccNumber = document.querySelector(
+    'input[autocomplete="cc-number"], input[name*="card" i][name*="num" i], input[id*="card" i][id*="num" i]');
+  if (ccNumber) {
+    ipcRenderer.invoke('wallet:list').then(res => {
+      if (!res.ok || !res.items.length) return; // locked or empty — stay silent
+      const scope = ccNumber.form || document;
+      const fill = card => {
+        nativeSet(ccNumber, card.number || '');
+        const name = scope.querySelector('input[autocomplete="cc-name"], input[name*="name" i]');
+        if (name && card.name) nativeSet(name, card.name);
+        const exp = scope.querySelector('input[autocomplete*="cc-exp"], input[name*="exp" i], input[placeholder*="MM" i]');
+        if (exp && card.expiry) nativeSet(exp, card.expiry);
+        const cvv = scope.querySelector('input[autocomplete="cc-csc"], input[name*="cvv" i], input[name*="csc" i], input[name*="cvc" i]');
+        if (cvv && card.cvv) nativeSet(cvv, card.cvv);
+      };
+      const pick = card => ipcRenderer.invoke('wallet:cardData', card.id).then(r => r.ok && fill(r.card));
+      if (res.items.length === 1) {
+        placeNear(ccNumber, makeBadge(`💳 ${res.items[0].brand} •••• ${res.items[0].last4}`, () => pick(res.items[0])));
+      } else {
+        const menu = document.createElement('div');
+        menu.style.cssText = 'position:absolute;z-index:2147483647;display:flex;flex-direction:column;gap:2px;';
+        res.items.forEach(c => menu.appendChild(makeBadge(`💳 ${c.brand} •••• ${c.last4}`, () => pick(c))));
+        placeNear(ccNumber, menu);
+      }
+    }).catch(() => {});
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initAutofill);
+} else {
+  initAutofill();
+}

@@ -33,13 +33,16 @@ export function createVaultApi({ dataDir }) {
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'secure_vault.json');
   const adapter = new JSONFile(dbPath);
-  const db = new Low(adapter, { kv: {}, vault_entries: [] });
+  const db = new Low(adapter, { kv: {}, vault_entries: [], wallet_entries: [] });
 
   let unlockedKey = null;
+  let walletKey = null;
+  let walletLockTimer = null;
 
   async function init() {
     await db.read();
-    db.data ||= { kv: {}, vault_entries: [] };
+    db.data ||= { kv: {}, vault_entries: [], wallet_entries: [] };
+    db.data.wallet_entries ||= [];
     await db.write();
   }
 
@@ -152,7 +155,149 @@ export function createVaultApi({ dataDir }) {
       if (!email || !secretKey) return { ok: false, error: 'No recovery info' };
       return { ok: true, email, secretKey };
     },
+
+    // --- Card wallet: separate salt/password, masked by default ---
+    // Deliberately stricter than the password vault: the full PAN is
+    // never returned from a plain list — only via revealCard (which
+    // re-authenticates every call) or cardData during a 3-minute
+    // autofill window after an explicit unlock.
+    initWallet: async ({ walletPassword }) => {
+      await init();
+      if (!walletPassword || walletPassword.length < 8) {
+        return { ok: false, error: 'Wallet password must be at least 8 characters' };
+      }
+      if (getKv('wallet_salt')) return { ok: false, error: 'Wallet already initialized' };
+      const salt = crypto.randomBytes(32);
+      const key = deriveKeyFromPassword(walletPassword, salt);
+      await setKv('wallet_salt', salt.toString('base64'));
+      await setKv('wallet_check', encryptJson({ ok: true }, key));
+      walletKey = key;
+      armWalletLock();
+      return { ok: true };
+    },
+
+    unlockWallet: async ({ walletPassword }) => {
+      await init();
+      const saltB64 = getKv('wallet_salt');
+      if (!saltB64) return { ok: false, error: 'Wallet not initialized' };
+      const salt = Buffer.from(saltB64, 'base64');
+      const key = deriveKeyFromPassword(walletPassword, salt);
+      try {
+        const res = decryptJson(getKv('wallet_check'), key);
+        if (res && res.ok) {
+          walletKey = key;
+          armWalletLock();
+          return { ok: true };
+        }
+      } catch (e) { /* falls through */ }
+      return { ok: false, error: 'Invalid wallet password' };
+    },
+
+    walletStatus: async () => {
+      await init();
+      return { ok: true, initialized: !!getKv('wallet_salt'), unlocked: !!walletKey };
+    },
+
+    lockWallet: async () => {
+      walletKey = null;
+      if (walletLockTimer) clearTimeout(walletLockTimer);
+      return { ok: true };
+    },
+
+    addCard: async (card) => {
+      await init();
+      if (!walletKey) return { ok: false, error: 'Wallet locked' };
+      const id = nanoid();
+      const now = Date.now();
+      db.data.wallet_entries.push({ id, created_at: now, updated_at: now, enc: encryptJson(card, walletKey) });
+      await db.write();
+      return { ok: true, id };
+    },
+
+    listCards: async () => {
+      await init();
+      if (!walletKey) return { ok: false, error: 'Wallet locked' };
+      const items = db.data.wallet_entries.map(r => {
+        const c = decryptJson(r.enc, walletKey);
+        return {
+          id: r.id,
+          label: c.label || 'Card',
+          name: c.name || '',
+          expiry: c.expiry || '',
+          last4: (c.number || '').replace(/\s/g, '').slice(-4),
+          brand: guessBrand(c.number)
+        };
+      });
+      return { ok: true, items };
+    },
+
+    // Always re-authenticates — independent of the unlock window
+    revealCard: async ({ id, walletPassword }) => {
+      await init();
+      const saltB64 = getKv('wallet_salt');
+      if (!saltB64) return { ok: false, error: 'Wallet not initialized' };
+      const salt = Buffer.from(saltB64, 'base64');
+      const key = deriveKeyFromPassword(walletPassword || '', salt);
+      try {
+        decryptJson(getKv('wallet_check'), key);
+      } catch (e) {
+        return { ok: false, error: 'Invalid wallet password' };
+      }
+      const row = db.data.wallet_entries.find(e => e.id === id);
+      if (!row) return { ok: false, error: 'Not found' };
+      try {
+        return { ok: true, card: decryptJson(row.enc, key) };
+      } catch (e) {
+        return { ok: false, error: 'Decrypt failed' };
+      }
+    },
+
+    // Full data only inside the 3-minute unlocked window (autofill path)
+    cardData: async (id) => {
+      await init();
+      if (!walletKey) return { ok: false, error: 'Wallet locked' };
+      const row = db.data.wallet_entries.find(e => e.id === id);
+      if (!row) return { ok: false, error: 'Not found' };
+      return { ok: true, card: decryptJson(row.enc, walletKey) };
+    },
+
+    deleteCard: async (id) => {
+      await init();
+      if (!walletKey) return { ok: false, error: 'Wallet locked' };
+      db.data.wallet_entries = db.data.wallet_entries.filter(e => e.id !== id);
+      await db.write();
+      return { ok: true };
+    },
+
+    // Integrity probe used by the deep security check
+    verifyIntegrity: async () => {
+      await init();
+      const out = { vault: 'not-initialized', wallet: 'not-initialized', entries: db.data.vault_entries.length, cards: db.data.wallet_entries.length };
+      if (getKv('salt') && unlockedKey) {
+        try { decryptJson(getKv('check'), unlockedKey); out.vault = 'ok'; }
+        catch (e) { out.vault = 'corrupt'; }
+      } else if (getKv('salt')) out.vault = 'locked';
+      if (getKv('wallet_salt') && walletKey) {
+        try { decryptJson(getKv('wallet_check'), walletKey); out.wallet = 'ok'; }
+        catch (e) { out.wallet = 'corrupt'; }
+      } else if (getKv('wallet_salt')) out.wallet = 'locked';
+      return out;
+    },
   };
+
+  function armWalletLock() {
+    if (walletLockTimer) clearTimeout(walletLockTimer);
+    walletLockTimer = setTimeout(() => { walletKey = null; }, 3 * 60 * 1000);
+  }
+
+  function guessBrand(number) {
+    const n = (number || '').replace(/\s/g, '');
+    if (/^4/.test(n)) return 'Visa';
+    if (/^5[1-5]/.test(n) || /^2[2-7]/.test(n)) return 'Mastercard';
+    if (/^3[47]/.test(n)) return 'Amex';
+    if (/^6/.test(n)) return 'Discover';
+    return 'Card';
+  }
 }
 
 

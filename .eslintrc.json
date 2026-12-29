@@ -11,6 +11,12 @@
     "sourceType": "module"
   },
   "ignorePatterns": ["backend/**"],
+  "overrides": [
+    {
+      "files": ["privacy-preload.js", "fingerprint-shield.js"],
+      "env": { "browser": true }
+    }
+  ],
   "globals": {
     "window": "readonly"
   },
