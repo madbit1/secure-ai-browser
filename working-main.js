@@ -9,6 +9,29 @@ const extractZip = require('extract-zip');
 const AIThreatDetector = require('./ai-threat-detector.js');
 const SmartCookieHandler = require('./smart-cookie-handler.js');
 
+// Pin userData to one location. Packaged builds name the data folder after
+// productName ("Secure AI Browser") while dev uses package name
+// ("secure-ai-browser") — so installing the app looked like it wiped every
+// favorite, setting, vault entry and the trust list. It didn't delete
+// anything; it was just reading a different, empty folder.
+app.setPath('userData', path.join(app.getPath('appData'), 'secure-ai-browser'));
+
+// Migrate a packaged-build profile dir into the pinned one if it ever got
+// created — fill gaps only, never overwrite existing dev data.
+try {
+  const oldDir = path.join(app.getPath('appData'), 'Secure AI Browser');
+  const newDir = app.getPath('userData');
+  if (fs.existsSync(oldDir)) {
+    for (const f of fs.readdirSync(oldDir)) {
+      const src = path.join(oldDir, f), dst = path.join(newDir, f);
+      if (!fs.existsSync(dst)) {
+        fs.mkdirSync(newDir, { recursive: true });
+        fs.renameSync(src, dst);
+      }
+    }
+  }
+} catch (e) { /* best effort */ }
+
 // Prevent WebRTC from using non-proxied UDP, which would leak the real IP
 // even when a SOCKS proxy is configured.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
