@@ -858,6 +858,20 @@ const KILL_SWITCH_ALLOW = [
 let killSwitchLockdown = false;
 let killSwitchFails = 0;
 
+// Tor state events must reach every tab view (the Settings page lives in a
+// BrowserView, not the chrome window) — otherwise an open Settings tab never
+// sees toggles made from the toolbar.
+function broadcast(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+  for (const t of tabs) {
+    if (t && t.view && !t.view.webContents.isDestroyed()) {
+      t.view.webContents.send(channel, payload);
+    }
+  }
+}
+
 function killSwitchAllows(hostname) {
   if (killSwitchLockdown) return false;
   const h = String(hostname || '').toLowerCase();
@@ -881,9 +895,7 @@ async function engageKillSwitch(reason, opts = {}) {
     proxyRules: `socks5://${TOR_SOCKS}`,
     proxyBypassRules: '<local>'
   });
-  if (mainWindow) {
-    mainWindow.webContents.send('tor-kill-switch', { active: true, reason, lockdown: killSwitchLockdown });
-  }
+  broadcast('tor-kill-switch', { active: true, reason, lockdown: killSwitchLockdown });
   // Background recovery: keep trying to re-verify / rotate / resurrect
   (async () => {
     while (killSwitchActive && torEnabled) {
@@ -893,7 +905,7 @@ async function engageKillSwitch(reason, opts = {}) {
         killSwitchActive = false;
         killSwitchLockdown = false;
         if (verify.ip) lastExitIp = verify.ip;
-        if (mainWindow) mainWindow.webContents.send('tor-kill-switch', { active: false });
+        broadcast('tor-kill-switch', { active: false });
         return;
       }
       killSwitchFails++;
@@ -924,9 +936,7 @@ function startTorWatchdog() {
     }
     const drifted = !!(verify.ip && lastExitIp && verify.ip !== lastExitIp);
     if (verify.ip) lastExitIp = verify.ip;
-    if (mainWindow) {
-      mainWindow.webContents.send('tor-status-changed', { enabled: true, ip: verify.ip, drifted });
-    }
+    broadcast('tor-status-changed', { enabled: true, ip: verify.ip, drifted });
   }, TOR_WATCHDOG_MS);
 }
 
@@ -948,9 +958,7 @@ function setAutoRotate(enabled, intervalSec) {
       const r = await rotateIdentity();
       if (r.success && r.verify && r.verify.isTor && r.verify.ip && r.verify.ip !== lastExitIp) {
         lastExitIp = r.verify.ip;
-        if (mainWindow) {
-          mainWindow.webContents.send('tor-status-changed', { enabled: true, ip: r.verify.ip, rotated: true });
-        }
+        broadcast('tor-status-changed', { enabled: true, ip: r.verify.ip, rotated: true });
       } else if (!r.success || !r.verify || !r.verify.isTor) {
         await engageKillSwitch('identity rotation could not verify Tor');
       }
@@ -966,9 +974,7 @@ async function getTorStatus() {
 
 ipcMain.handle('tor-enable', async () => {
   const result = await enableTor();
-  if (mainWindow) {
-    mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled, ip: lastExitIp });
-  }
+  broadcast('tor-status-changed', { enabled: torEnabled, ip: lastExitIp });
   return result;
 });
 ipcMain.handle('tor:bridgesGet', () => backendCall('get', '/tor/bridges', 10000));
@@ -977,7 +983,7 @@ ipcMain.handle('tor:bridgesSet', (_e, cfg) =>
 
 ipcMain.handle('tor-disable', async () => {
   const result = await disableTor();
-  if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled, ip: null });
+  broadcast('tor-status-changed', { enabled: torEnabled, ip: null });
   return result;
 });
 ipcMain.handle('tor-status', async () => await getTorStatus());

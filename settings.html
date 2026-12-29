@@ -488,7 +488,7 @@
                             <div class="setting-description">Automatically get a new Tor exit on a timer (min 15s — Tor rate-limits NEWNYM)</div>
                         </div>
                         <div style="display: flex; align-items: center; gap: 8px;">
-                            <input type="number" id="rotateInterval" min="15" max="3600" value="60" style="width: 70px;" title="Seconds between rotations">
+                            <input type="number" id="rotateInterval" min="15" max="3600" value="60" disabled style="width: 70px;" title="Seconds between rotations — editable while auto-rotate is on">
                             <div class="toggle" onclick="toggleAutoRotate(this)" id="autoRotateToggle"></div>
                         </div>
                     </div>
@@ -1256,13 +1256,17 @@
                 return;
             }
             const enabling = !toggle.classList.contains('active');
-            const intervalSec = parseInt(document.getElementById('rotateInterval').value, 10) || 60;
+            const intervalInput = document.getElementById('rotateInterval');
+            const intervalSec = parseInt(intervalInput.value, 10) || 60;
             const result = await api.torSetAutoRotate(enabling, intervalSec);
             if (result && result.active) {
                 toggle.classList.add('active');
+                intervalInput.disabled = false;
+                intervalInput.value = result.intervalSec;
                 showNotification(`Auto-rotating identity every ${result.intervalSec}s`, 'success');
             } else {
                 toggle.classList.remove('active');
+                intervalInput.disabled = true;
                 showNotification('Auto-rotate off', 'info');
             }
         }
@@ -1287,22 +1291,44 @@
                     }
                     if (r && r.active) {
                         document.getElementById('autoRotateToggle').classList.add('active');
-                        document.getElementById('rotateInterval').value = r.intervalSec;
+                        const ri = document.getElementById('rotateInterval');
+                        ri.disabled = false;
+                        ri.value = r.intervalSec;
                     }
                 }
             } catch (e) { /* backend unreachable */ }
         })();
 
-        // Keep exit IP display fresh
+        // Keep exit IP, status pill and the Enable toggle in sync with
+        // toolbar toggles (these events are broadcast to every view).
         if (window.browserAPI && window.browserAPI.onTorStatusChanged) {
             window.browserAPI.onTorStatusChanged(s => {
-                if (s && s.ip) document.getElementById('torExitIp').textContent = s.ip;
+                if (!s) return;
+                const toggle = document.getElementById('torToggle');
+                const status = document.getElementById('torStatus');
+                if (s.ip) document.getElementById('torExitIp').textContent = s.ip;
+                if (s.enabled) {
+                    toggle.classList.add('active');
+                    if (!status.textContent.startsWith('KILL SWITCH')) {
+                        status.textContent = 'Connected' + (s.ip ? ' (' + s.ip + ')' : '');
+                        status.className = 'status-indicator status-connected';
+                    }
+                } else {
+                    toggle.classList.remove('active');
+                    status.textContent = 'Disconnected';
+                    status.className = 'status-indicator status-disconnected';
+                    document.getElementById('torExitIp').textContent = '—';
+                    document.getElementById('autoRotateToggle').classList.remove('active');
+                    document.getElementById('rotateInterval').disabled = true;
+                }
             });
         }
         if (window.browserAPI && window.browserAPI.onTorKillSwitch) {
             window.browserAPI.onTorKillSwitch(s => {
                 const status = document.getElementById('torStatus');
+                const toggle = document.getElementById('torToggle');
                 if (s && s.active) {
+                    toggle.classList.add('active');
                     status.textContent = 'KILL SWITCH — all traffic blocked';
                     status.className = 'status-indicator status-disconnected';
                 } else if (s) {
