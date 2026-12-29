@@ -1059,7 +1059,8 @@
         function showAddToFavoritesDialog() {
             const url = document.getElementById('urlInput').value;
             const title = currentTabs.find(tab => tab.active)?.title || 'New Tab';
-            if (!url || favorites.find(fav => fav.url === url)) return;
+            if (!url) return;
+            const existing = favorites.find(fav => favKey(fav.url) === favKey(url));
             
             // Hide the page view so this dialog is visible (it paints over us)
             if (window.browserAPI && window.browserAPI.setChromeOverlay) {
@@ -1079,7 +1080,7 @@
             `;
             
             dialogContent.innerHTML = `
-                <h3 style="margin: 0 0 15px 0; color: #333;">⭐ Add to Favorites</h3>
+                <h3 style="margin: 0 0 15px 0; color: #333;">${existing ? '★ Edit Favorite' : '⭐ Add to Favorites'}</h3>
                 <div style="margin-bottom: 15px;">
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">Title:</label>
                     <input type="text" id="favTitle" value="${title}" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;">
@@ -1099,14 +1100,22 @@
                     <input type="text" id="favTags" placeholder="work, important, reference" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box;">
                 </div>
                 <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                    ${existing ? `<button onclick="removeFavoriteFromDialog(this)" style="padding: 8px 16px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; margin-right: auto;">Remove</button>` : ''}
                     <button onclick="closeFavDialog(this)" style="padding: 8px 16px; background: #ccc; border: none; border-radius: 4px; cursor: pointer;">Cancel</button>
-                    <button onclick="saveFavoriteFromDialog(this)" style="padding: 8px 16px; background: #27ae60; color: white; border: none; border-radius: 4px; cursor: pointer;">Add Favorite</button>
+                    <button onclick="saveFavoriteFromDialog(this)" style="padding: 8px 16px; background: #27ae60; color: white; border: none; border-radius: 4px; cursor: pointer;">${existing ? 'Save' : 'Add Favorite'}</button>
                 </div>
             `;
             
             dialog.appendChild(dialogContent);
             document.body.appendChild(dialog);
-            
+
+            // Pre-fill when editing an existing favorite
+            if (existing) {
+                document.getElementById('favTitle').value = existing.title || title;
+                document.getElementById('favFolder').value = existing.folder || 'General';
+                document.getElementById('favTags').value = (existing.tags || []).join(', ');
+            }
+
             // Handle folder selection
             document.getElementById('favFolder').onchange = function() {
                 const newFolderInput = document.getElementById('newFolderInput');
@@ -1142,6 +1151,24 @@
             }
         }
 
+        function removeFavoriteFromDialog(button) {
+            const url = document.getElementById('urlInput').value;
+            const key = favKey(url);
+            const existing = favorites.find(f => favKey(f.url) === key);
+            if (existing) {
+                markFavDeleted(url);
+                favorites = favorites.filter(f => f !== existing);
+                saveFavorites();
+                updateFavoritesList();
+                updateStarButton();
+                showFavoriteNotification(`Removed "${existing.title}"`);
+            }
+            topmostDialog(button).remove();
+            if (window.browserAPI && window.browserAPI.setChromeOverlay) {
+                window.browserAPI.setChromeOverlay(false);
+            }
+        }
+
         function saveFavoriteFromDialog(button) {
             const dialog = topmostDialog(button);
             const title = document.getElementById('favTitle').value;
@@ -1164,20 +1191,28 @@
             }
             
             clearFavDeleted(url);
-            favorites.push({ 
-                title: title.trim(), 
-                url, 
-                folder: folder || 'General',
-                tags: tags.split(',').map(t => t.trim()).filter(t => t),
-                dateAdded: new Date().toISOString(),
-                visitCount: 0
-            });
-            
+            const key = favKey(url);
+            const existing = favorites.find(f => favKey(f.url) === key);
+            if (existing) {
+                existing.title = title.trim();
+                existing.folder = folder || 'General';
+                existing.tags = tags.split(',').map(t => t.trim()).filter(t => t);
+            } else {
+                favorites.push({
+                    title: title.trim(),
+                    url,
+                    folder: folder || 'General',
+                    tags: tags.split(',').map(t => t.trim()).filter(t => t),
+                    dateAdded: new Date().toISOString(),
+                    visitCount: 0
+                });
+            }
+
             updateFavoritesList();
             saveFavorites();
             updateStarButton();
-            
-            showFavoriteNotification(`Added "${title}" to ${folder}`);
+
+            showFavoriteNotification(existing ? `Updated "${title}"` : `Added "${title}" to ${folder}`);
             dialog.remove();
             if (window.browserAPI && window.browserAPI.setChromeOverlay) {
                 window.browserAPI.setChromeOverlay(false);
