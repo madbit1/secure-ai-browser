@@ -56,11 +56,21 @@
 
         #toolbar {
             display: flex;
+            flex-wrap: wrap;
             padding: 8px 12px;
             background: var(--surface);
             border-bottom: 1px solid var(--border);
             align-items: center;
             gap: 6px;
+        }
+
+        /* Nothing may vanish when the window shrinks: url bar shrinks to a
+           floor then the row wraps; tabs scroll horizontally. */
+        #toolbar .status {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         #toolbar button {

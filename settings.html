@@ -1885,9 +1885,10 @@
             }
             const result = await api.importBrowserBookmarks();
             if (!result || !result.bookmarks || result.bookmarks.length === 0) {
-                uiAlert('No bookmarks found in Chrome, Edge, Brave or Opera.');
+                uiAlert('No bookmarks found in Chrome, Edge, Brave or Opera profiles. (Firefox uses a different store — export its bookmarks to an HTML file and use "Import File" instead.)');
                 return;
             }
+            const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
             const existing = new Set(favorites.map(f => f.url));
             let imported = 0;
             for (const b of result.bookmarks) {
