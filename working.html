@@ -357,6 +357,44 @@
         .favdd-row .pin:hover { background: rgba(243,156,18,.15); }
         .favdd-foot { border-top: 1px solid var(--border); padding: 8px 12px; text-align: right; }
 
+        /* Ctrl+F find-in-page bar — floats over the page's top-right corner */
+        #findBar {
+            display: none;
+            position: fixed;
+            top: 76px;
+            right: 12px;
+            z-index: 9000;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 8px;
+            gap: 6px;
+            align-items: center;
+            box-shadow: 0 6px 20px rgba(0,0,0,.4);
+        }
+        #findBar.open { display: flex; }
+        #findBar input {
+            width: 180px;
+            padding: 5px 9px;
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 12px;
+            outline: none;
+        }
+        #findBar input:focus { border-color: var(--accent); }
+        #findBar button {
+            background: var(--surface-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            padding: 4px 8px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        #findCount { color: var(--text-dim); font-size: 11px; min-width: 34px; text-align: center; }
+
         /* Ctrl+K quick launcher */
         #quickLaunch { display: none; position: fixed; inset: 0; z-index: 999998; background: rgba(0,0,0,.45); align-items: flex-start; justify-content: center; }
         .ql-box { margin-top: 12vh; width: 560px; max-width: 92vw; background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.4); overflow: hidden; }
@@ -481,6 +519,14 @@
         <div id="favoritesList"></div>
     </div>
     <div id="favDropdown"></div>
+
+    <div id="findBar">
+        <input id="findInput" placeholder="Find in page">
+        <span id="findCount"></span>
+        <button onclick="findStep(false)" title="Previous (Shift+Enter)">↑</button>
+        <button onclick="findStep(true)" title="Next (Enter)">↓</button>
+        <button onclick="closeFindBar()" title="Close (Esc)">✕</button>
+    </div>
 
     <div id="quickLaunch" onclick="if (event.target === this) closeQuickLaunch()">
         <div class="ql-box">
@@ -1692,6 +1738,40 @@
             }
         }
         
+        // Ctrl+F find-in-page — the find bar lives in the chrome but
+        // searches the active tab's page via main-process IPC.
+        function openFindBar() {
+            const b = document.getElementById('findBar');
+            const i = document.getElementById('findInput');
+            b.classList.add('open');
+            i.focus();
+            i.select();
+            if (i.value) window.browserAPI.findText({ text: i.value, forward: true, findNext: false });
+        }
+        function closeFindBar() {
+            document.getElementById('findBar').classList.remove('open');
+            document.getElementById('findCount').textContent = '';
+            if (window.browserAPI.findStop) window.browserAPI.findStop();
+        }
+        function findStep(forward) {
+            const t = document.getElementById('findInput').value;
+            if (t && window.browserAPI.findText) window.browserAPI.findText({ text: t, forward, findNext: true });
+        }
+        if (window.browserAPI.onFindOpen) window.browserAPI.onFindOpen(openFindBar);
+        if (window.browserAPI.onFindResult) {
+            window.browserAPI.onFindResult(r => {
+                document.getElementById('findCount').textContent =
+                    r.matches ? `${r.active} / ${r.matches}` : '0 / 0';
+            });
+        }
+        document.getElementById('findInput').addEventListener('input', (e) => {
+            if (window.browserAPI.findText) window.browserAPI.findText({ text: e.target.value, forward: true, findNext: false });
+        });
+        document.getElementById('findInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); findStep(!e.shiftKey); }
+            else if (e.key === 'Escape') { e.preventDefault(); closeFindBar(); }
+        });
+
         // Ctrl+K quick launcher — type-ahead over favorites; empty state
         // shows pinned + most-visited. Ranking: text match + pin boost +
         // visit count, so the "special" list builds itself.

@@ -104,7 +104,14 @@ function attachInputHandlers(wc) {
     else if (key === 'w') { if (activeTabIndex >= 0) closeTab(activeTabIndex); e.preventDefault(); }
     else if (key === 'l') { mainWindow.webContents.send('focus-url'); e.preventDefault(); }
     else if (key === 'r') { wc.reload(); e.preventDefault(); }
-    else if (key === 'f') { mainWindow.webContents.send('focus-favorites-search'); e.preventDefault(); }
+    else if (key === 'f') {
+      // Ctrl+F in a page view = find-in-page; in the chrome window it
+      // keeps its old meaning (favorites search).
+      if (wc === mainWindow.webContents) mainWindow.webContents.send('focus-favorites-search');
+      else mainWindow.webContents.send('find-open');
+      e.preventDefault();
+    }
+    else if (key === 'p' && wc !== mainWindow.webContents) { wc.print(); e.preventDefault(); }
     else if (key === 'tab' && input.shift) { cycleTab(-1); e.preventDefault(); }
     else if (key === 'tab') { cycleTab(1); e.preventDefault(); }
     else if (/^[1-9]$/.test(key)) {
@@ -466,9 +473,11 @@ function createTab(url = 'https://google.com', container = 'default') {
     });
   });
   
-  // Handle new window requests (open in new tab instead)
+  // Handle new window requests (open in new tab instead). Scheme-checked —
+  // a page must not be able to window.open a file:/javascript:/data: URL
+  // into a full browser tab.
   view.webContents.setWindowOpenHandler(({ url }) => {
-    createTab(url);
+    if (/^https?:/i.test(url)) createTab(url);
     return { action: 'deny' }; // Deny the new window, we created a tab instead
   });
 
@@ -609,10 +618,20 @@ function createTab(url = 'https://google.com', container = 'default') {
     tabs[activeTabIndex].title = 'Settings';
     tabs[activeTabIndex].url = url;
     updateTabsList();
-  } else {
+  } else if (/^https?:/i.test(url) || url === 'about:blank') {
     view.webContents.loadURL(url);
   }
   
+  // Find-in-page results → the chrome's find bar (only for the visible tab)
+  view.webContents.on('found-in-page', (_e, r) => {
+    const t = tabs.find(x => x.view === view);
+    if (t && tabs[activeTabIndex] === t && r.finalUpdate && mainWindow) {
+      mainWindow.webContents.send('find-result', {
+        matches: r.matches, active: r.activeMatchOrdinal
+      });
+    }
+  });
+
   view.webContents.on('page-title-updated', (e, title) => {
     const t = tabs.find(x => x.view === view);
     if (t) { t.title = title; updateTabsList(); }
@@ -850,9 +869,24 @@ ipcMain.handle('close-tab', (e, index) => {
 });
 
 ipcMain.handle('navigate', (e, url) => {
-  if (activeTabIndex >= 0) {
+  // Scheme whitelist — javascript:/file:/vbscript: must never reach loadURL.
+  if (activeTabIndex >= 0 && /^(https?:|secure:|about:)/i.test(String(url))) {
     tabs[activeTabIndex].view.webContents.loadURL(url);
   }
+});
+
+ipcMain.handle('find:text', (_e, { text, forward, findNext }) => {
+  const t = tabs[activeTabIndex];
+  if (!t || !t.view) return;
+  if (!text) {
+    t.view.webContents.stopFindInPage('clearSelection');
+    return;
+  }
+  t.view.webContents.findInPage(String(text), { forward: forward !== false, findNext: !!findNext });
+});
+ipcMain.handle('find:stop', () => {
+  const t = tabs[activeTabIndex];
+  if (t && t.view) t.view.webContents.stopFindInPage('clearSelection');
 });
 
 ipcMain.handle('go-back', () => {
@@ -1524,7 +1558,18 @@ ipcMain.handle('amo:install', async (_e, { slug, fileUrl }) => {
     const resp = await axios.get(fileUrl, { responseType: 'arraybuffer', timeout: 60000 });
     fs.writeFileSync(xpi, Buffer.from(resp.data));
     fs.rmSync(extDir, { recursive: true, force: true });
-    await extractZip(xpi, { dir: extDir });
+    const extRoot = path.resolve(extDir);
+    await extractZip(xpi, {
+      dir: extDir,
+      // Zip-slip guard: extract-zip doesn't sanitize ../ or absolute
+      // paths in entry names — a crafted xpi could write outside extDir.
+      onEntry(entry) {
+        const resolved = path.resolve(extRoot, entry.fileName);
+        if (resolved !== extRoot && !resolved.startsWith(extRoot + path.sep)) {
+          throw new Error('Unsafe path inside extension package: ' + entry.fileName);
+        }
+      }
+    });
     if (!fs.existsSync(path.join(extDir, 'manifest.json'))) {
       return { ok: false, error: 'Downloaded package has no manifest.json — not a valid extension' };
     }

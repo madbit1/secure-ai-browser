@@ -111,7 +111,11 @@ const browserAPI = {
   onThreatAnalysis: (callback) => ipcRenderer.on('threat-analysis', (e, analysis) => callback(analysis)),
   onCookieHandled: (callback) => ipcRenderer.on('cookie-handled', (e, result) => callback(result)),
   onDownloadProgress: (callback) => ipcRenderer.on('download-progress', (e, data) => callback(data)),
-  onDownloadComplete: (callback) => ipcRenderer.on('download-complete', (e, data) => callback(data))
+  onDownloadComplete: (callback) => ipcRenderer.on('download-complete', (e, data) => callback(data)),
+  onFindOpen: (callback) => ipcRenderer.on('find-open', () => callback()),
+  onFindResult: (callback) => ipcRenderer.on('find-result', (e, r) => callback(r)),
+  findText: (opts) => ipcRenderer.invoke('find:text', opts),
+  findStop: () => ipcRenderer.invoke('find:stop')
 };
 
 // Expose API to main world
