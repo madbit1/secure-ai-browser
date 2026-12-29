@@ -402,6 +402,13 @@
                     <h3>🛡️ Advanced Security</h3>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Site warning pages</div>
+                            <div class="setting-description">Show a warning page before risky sites load. Turn off if you rely on other protection tools — the blocklist and safety badge keep working either way.</div>
+                        </div>
+                        <div class="toggle active" id="togThreatWarnings" onclick="toggleAppFeature(this, 'threatWarnings')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">HTTPS Only</div>
                             <div class="setting-description">Force secure connections when possible</div>
                         </div>
@@ -1010,6 +1017,10 @@
                             <b>Proceed once</b> (this visit only, warned again next time), or <b>Trust &amp; proceed</b>
                             which adds the site to <b>your trust list</b> (Settings → Security) — it still gets scanned
                             every visit; trust is not a bypass.<br>
+                            <b>Why a site was flagged:</b> the warning page explains each finding in plain language —
+                            and its "How these warnings work" link opens this guide.<br>
+                            <b>Too many warnings?</b> experienced users can turn the pages off on the warning itself or in
+                            Settings → Security → <b>Site warning pages</b> — the blocklist and safety badge keep working either way.<br>
                             <b>Voting:</b> the 👍/👎 in the safety sheet records whether you feel safe — it helps flag
                             sites the checks missed.<br>
                             <b>🤖 AI warnings:</b> a red AI banner means the local model flagged the page after it loaded —
@@ -2501,7 +2512,7 @@
                 await window.browserAPI.appSetSetting(key, on);
             }
             showNotification(
-                { devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu' }[key] +
+                { devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages' }[key] +
                 (on ? ' enabled' : ' disabled'), 'info');
         }
 
@@ -2509,7 +2520,7 @@
             const api = window.browserAPI;
             if (!api || !api.appGetSettings) return;
             const s = await api.appGetSettings();
-            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu' };
+            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings' };
             for (const [key, id] of Object.entries(map)) {
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('active', !!s[key]);

@@ -34,7 +34,7 @@ const navApproved = new Set();       // URLs already cleared by the threat gate
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
 const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
-let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10 };
+let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10, threatWarnings: true };
 
 function loadAppSettings() {
   try {
@@ -216,17 +216,40 @@ function loadBlocklist() {
   }
 }
 
+// Plain-language explanation per threat type — the technical type names
+// (DOMAIN_PATTERN etc.) mean nothing to inexperienced users.
+const THREAT_WHY = {
+  blocklist: 'This domain appears on shared community lists of harmful or unwanted sites.',
+  MALWARE: 'Security feeds list this domain as distributing malware.',
+  DOMAIN_REPUTATION: 'Security feeds report this domain as malicious.',
+  DOMAIN_PATTERN: 'The address matches patterns scammers use — look-alike spellings or brand names with odd endings.',
+  SUSPICIOUS_TLD: 'It uses a domain ending that is frequently abused by short-lived scam sites.',
+  PHISHING: 'It looks like an imitation sign-in or payment page meant to steal credentials.',
+  INSECURE_FORM: 'It asks for a password over an unencrypted connection.',
+  HIDDEN_IFRAME: 'It loads hidden page content — a common way to deliver malware.',
+  MALWARE_SCRIPT: 'It contains script patterns associated with malware.',
+  OBFUSCATED_CODE: 'Its code is deliberately scrambled — often used to hide harmful behavior.'
+};
+
 function warningPage(url, analysis) {
-  const threatRows = (analysis.threats || []).map(t =>
-    `<div style="margin:10px 0;padding:10px;background:#2a1618;border-left:4px solid #f85149;border-radius:4px;">
-      <b>${escapeHtml(t.type)}</b> (${escapeHtml(t.severity)})<br>${escapeHtml(t.description)}
-    </div>`).join('');
+  const threats = analysis.threats || [];
+  const threatRows = threats.map(t => {
+    const why = THREAT_WHY[t.type] || '';
+    return `<div style="margin:10px 0;padding:12px;background:#2a1618;border-left:4px solid #f85149;border-radius:4px;">
+      ${why ? `<div style="font-size:14px;">${escapeHtml(why)}</div>` : ''}
+      <div style="color:#8b949e;font-size:12px;margin-top:4px;"><b>${escapeHtml(t.type)}</b> (${escapeHtml(t.severity)}) — ${escapeHtml(t.description)}</div>
+    </div>`;
+  }).join('');
   const isBlocked = analysis.blocked;
+  const topWhy = threats.length
+    ? (THREAT_WHY[threats[0].type] || threats[0].description)
+    : 'Its address or behaviour matched a risky pattern in our checks.';
   return `<html><head><title>Site warning</title></head>
   <body style="font-family:Arial,sans-serif;background:#0d1117;color:#e6edf3;padding:40px;max-width:720px;margin:auto;">
     <h1 style="color:#f85149;">${isBlocked ? '⛔ Dangerous site blocked' : '⚠️ Suspicious site'}</h1>
     <p style="word-break:break-all;"><b>${escapeHtml(url)}</b></p>
     <p>Threat level: <b>${escapeHtml(analysis.protectionLevel)}</b></p>
+    <p style="background:#1c2128;border-radius:6px;padding:12px;"><b>Why you're seeing this:</b> ${escapeHtml(topWhy)}</p>
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
     <p style="margin-top:24px;">
       <a href="secure://leave" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
@@ -234,6 +257,11 @@ function warningPage(url, analysis) {
       <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
     </p>
     <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed once</b> loads it this time only — you'll be warned again next visit. <b>Trust</b> adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
+    <p style="font-size:12px;margin-top:16px;">
+      <a href="secure://settings#help" style="color:#58a6ff;text-decoration:none;">How these warnings work — Help &amp; Guide</a>
+      <span style="color:#484f58;">&nbsp;·&nbsp;</span>
+      <a href="secure://disable-warnings?url=${encodeURIComponent(url)}" style="color:#8b949e;text-decoration:none;">Turn off warning pages</a> <span style="color:#8b949e;">(experienced users — re-enable in Settings → Security)</span>
+    </p>
   </body></html>`;
 }
 
@@ -383,6 +411,30 @@ function createTab(url = 'https://google.com', container = 'default') {
   // verdicts get a warning interstitial the user can act on.
   view.webContents.on('will-navigate', (e, navUrl) => {
     // Interstitial actions
+    if (navUrl.startsWith('secure://disable-warnings')) {
+      e.preventDefault();
+      let target = '';
+      try { target = new URL(navUrl).searchParams.get('url') || ''; } catch (e2) { /* malformed */ }
+      appSettings.threatWarnings = false;
+      saveAppSettings();
+      if (mainWindow) {
+        mainWindow.webContents.send('sec-event', {
+          kind: 'warn', type: 'info',
+          message: '⚠️ Site warning pages turned off — re-enable in Settings → Security'
+        });
+      }
+      if (/^https?:/i.test(target)) {
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+      return;
+    }
+    if (navUrl.startsWith('secure://settings')) {
+      // Help/Settings links on the interstitial open in a chrome-level tab.
+      e.preventDefault();
+      createTab(navUrl);
+      return;
+    }
     if (navUrl.startsWith('secure://proceed-once')) {
       e.preventDefault();
       let target = '';
@@ -465,7 +517,9 @@ function createTab(url = 'https://google.com', container = 'default') {
       const risky = analysis.blocked || listed ||
         analysis.protectionLevel === 'HIGH' ||
         analysis.protectionLevel === 'MAXIMUM';
-      if (risky && !trusted) {
+      // Interstitial only when warning pages are enabled — disabling them
+      // never disables the network-level blocklist or the safety badge.
+      if (risky && !trusted && appSettings.threatWarnings !== false) {
         view.webContents.loadURL('data:text/html;charset=utf-8,' +
           encodeURIComponent(warningPage(navUrl, analysis)));
       } else {
