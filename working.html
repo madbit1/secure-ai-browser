@@ -1021,8 +1021,8 @@
             const url = document.getElementById('urlInput').value;
             const starBtn = document.getElementById('starBtn');
             if (!url) return;
-            const key = favKey(url);
-            const existingFav = favorites.find(fav => favKey(fav.url) === key);
+            const ei = findFavIndex(url);
+            const existingFav = ei > -1 ? favorites[ei] : null;
             if (existingFav) {
                 markFavDeleted(url);
                 favorites = favorites.filter(fav => fav !== existingFav);
@@ -1040,8 +1040,7 @@
             const url = document.getElementById('urlInput').value;
             const starBtn = document.getElementById('starBtn');
             if (!starBtn) return;
-            const key = favKey(url);
-            if (favorites.find(fav => favKey(fav.url) === key)) {
+            if (findFavIndex(url) > -1) {
                 starBtn.innerHTML = '★';
                 starBtn.style.color = '#f39c12';
                 starBtn.title = 'Remove from favorites';
@@ -1434,6 +1433,9 @@
                         // Increment visit count
                         fav.visitCount = (fav.visitCount || 0) + 1;
                         saveFavorites();
+                        // Remember this is a fav-originated navigation so
+                        // post-redirect landings can be aliased to it.
+                        pendingFavNav = favKey(fav.url);
                         window.browserAPI.navigate(fav.url);
                     };
 
@@ -1514,10 +1516,13 @@
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
         }
 
-        // Native context menu (main process) sends delete for a favorite
+        // Native context menu (main process) sends delete for a favorite.
+        // Compare by favKey: Chromium normalizes the favitem:// marker href
+        // (lowercasing, trailing slash) so the decoded URL can differ
+        // character-for-character from the stored one.
         if (window.browserAPI && window.browserAPI.onFavDelete) {
             window.browserAPI.onFavDelete(url => {
-                const i = favorites.findIndex(f => f.url === url);
+                const i = favorites.findIndex(f => favKey(f.url) === favKey(url));
                 if (i > -1) {
                     markFavDeleted(url);
                     const title = favorites[i].title;
@@ -1527,6 +1532,21 @@
                     updateStarButton();
                     showFavoriteNotification(`Removed "${title}"`);
                 }
+            });
+        }
+
+        // Redirect aliases: favorites clicked from the bar can land on a
+        // different URL after redirects (http→https, www→apex, /en/, index
+        // pages). We learn landing-key → stored-fav-key so the ★ still
+        // lights on the real destination. Session-scoped on purpose.
+        const favRedirectAlias = new Map();
+        let pendingFavNav = null, pendingFavTimer = null;
+
+        function findFavIndex(url) {
+            const k = favKey(url);
+            return favorites.findIndex(f => {
+                const fk = favKey(f.url);
+                return fk === k || favRedirectAlias.get(k) === fk;
             });
         }
 
@@ -1709,6 +1729,14 @@
             // Update star button on URL changes
             window.browserAPI.onUrlChanged(url => {
                 document.getElementById('urlInput').value = url;
+                if (pendingFavNav) {
+                    const landed = favKey(url);
+                    if (landed !== pendingFavNav) favRedirectAlias.set(landed, pendingFavNav);
+                    else { pendingFavNav = null; }
+                    // keep learning through a redirect chain; the timer ends it
+                    clearTimeout(pendingFavTimer);
+                    pendingFavTimer = setTimeout(() => { pendingFavNav = null; }, 4000);
+                }
                 updateStarButton();
             });
         });
