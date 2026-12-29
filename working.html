@@ -270,14 +270,25 @@
         #favoritesBar {
             display: none;
             background: var(--surface);
-            padding: 6px 12px;
+            padding: 5px 12px 6px;
             border-bottom: 1px solid var(--border);
-            gap: 8px;
-            align-items: center;
-            overflow-x: auto;
+            flex-direction: column;
+            gap: 5px;
         }
 
         #favoritesBar.show { display: flex; }
+
+        .fav-controls { display: flex; align-items: center; gap: 8px; }
+
+        #favoritesList {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            overflow-x: auto;
+            padding-bottom: 2px;
+            scrollbar-width: thin;
+            min-height: 26px;
+        }
 
         #favDropdown {
             position: fixed; top: 110px; left: 60px; z-index: 10000;
@@ -323,19 +334,21 @@
         #favAllBtn { background: var(--surface-2, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 
         .fav-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
             background: var(--surface-2);
             border: 1px solid var(--border);
             border-radius: 6px;
-            padding: 4px 10px;
+            padding: 3px 8px;
+            height: 25px;
+            box-sizing: border-box;
             cursor: pointer;
             font-size: 12px;
             text-decoration: none;
             color: var(--text);
-            max-width: 160px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            position: relative;
+            max-width: 200px;
+            flex: 0 0 auto;
             transition: background 0.15s, border-color 0.15s;
         }
 
@@ -344,7 +357,33 @@
             border-color: var(--accent);
         }
 
-        .fav-title { font-weight: 500; }
+        .fav-item .fav-dot {
+            flex: 0 0 auto;
+            width: 16px; height: 16px;
+            border-radius: 4px;
+            font-size: 10px; font-weight: 700;
+            display: flex; align-items: center; justify-content: center;
+            color: #fff;
+        }
+
+        .fav-item .fav-title {
+            font-weight: 500;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+        }
+
+        .fav-item .fav-del {
+            flex: 0 0 auto;
+            color: #ff6b6b;
+            font-weight: 700;
+            margin-left: 2px;
+            opacity: 0;
+            transition: opacity 0.1s;
+        }
+
+        .fav-item:hover .fav-del { opacity: 1; }
 
         .fav-tags {
             font-size: 10px;
@@ -392,12 +431,14 @@
     <div id="containerMenu"></div>
 
     <div id="favoritesBar">
-        <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
-        <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit, pin or delete">▾ All</button>
-        <button id="quickLaunchBtn" onclick="openQuickLaunch()" title="Quick launcher — pinned & most-visited favorites (Ctrl+K)">⚡</button>
-        <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
-        <button onclick="showFavoritesManager()" style="margin-left: 10px;" title="Organize favorites">⚙️</button>
-        <div id="favoritesList" style="display: contents;"></div>
+        <div class="fav-controls">
+            <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
+            <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit, pin or delete">▾ All</button>
+            <button id="quickLaunchBtn" onclick="openQuickLaunch()" title="Quick launcher — pinned & most-visited favorites (Ctrl+K)">⚡</button>
+            <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
+            <button onclick="showFavoritesManager()" title="Organize favorites">⚙️</button>
+        </div>
+        <div id="favoritesList"></div>
     </div>
     <div id="favDropdown"></div>
 
@@ -1440,6 +1481,27 @@
             });
         }
         
+        // Display label for a favorite: use the title, but when the title is
+        // missing or just the raw URL (common for imported bookmarks) show
+        // the hostname — that's readable at a glance instead of "ht".
+        function favLabel(fav) {
+            const t = (fav.title || '').trim();
+            if (t && !/^https?:\/\//i.test(t)) return t;
+            try { return new URL(fav.url).hostname.replace(/^www\./, ''); } catch (e) {}
+            return t || fav.url || '?';
+        }
+
+        // Deterministic letter chip per favorite (colored by host).
+        function favChip(fav) {
+            let host = '';
+            try { host = new URL(fav.url).hostname; } catch (e) {}
+            const label = favLabel(fav);
+            const letter = ((host.replace(/^www\./, '')[0]) || label[0] || '?').toUpperCase();
+            let h = 0;
+            for (const c of (host || label)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+            return `<span class="fav-dot" style="background:hsl(${h % 360},55%,45%)">${letter}</span>`;
+        }
+
         function updateFavoritesList() {
             const favoritesList = document.getElementById('favoritesList');
             favoritesList.innerHTML = '';
@@ -1471,10 +1533,10 @@
                     // it and shows Open/Delete — DOM contextmenu is unreliable.
                     favElement.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
                     favElement.innerHTML = `
-                        <span class="fav-title">${fav.title}</span>
-                        ${fav.tags && fav.tags.length ? `<span class="fav-tags">${fav.tags.map(tag => `#${tag}`).join(' ')}</span>` : ''}
+                        ${favChip(fav)}
+                        <span class="fav-title">${escapeHtml(favLabel(fav))}</span>
                     `;
-                    favElement.title = `${fav.url}\nFolder: ${fav.folder || 'General'}\nAdded: ${new Date(fav.dateAdded).toLocaleDateString()}\nVisits: ${fav.visitCount || 0}${fav.tags && fav.tags.length ? '\nTags: ' + fav.tags.join(', ') : ''}`;
+                    favElement.title = `${fav.title || fav.url}\n${fav.url}\nFolder: ${fav.folder || 'General'}\nAdded: ${new Date(fav.dateAdded).toLocaleDateString()}\nVisits: ${fav.visitCount || 0}${fav.tags && fav.tags.length ? '\nTags: ' + fav.tags.join(', ') : ''}`;
                     favElement.onclick = (e) => {
                         e.preventDefault();
                         if (!/^https?:/i.test(fav.url)) {
@@ -1490,10 +1552,10 @@
                         window.browserAPI.navigate(fav.url);
                     };
 
-                    // Add delete button
+                    // Add delete button (revealed on hover — keeps chips slim)
                     const deleteBtn = document.createElement('span');
-                    deleteBtn.innerHTML = ' ×';
-                    deleteBtn.style.cssText = 'color: #ff4444; cursor: pointer; margin-left: 4px;';
+                    deleteBtn.className = 'fav-del';
+                    deleteBtn.textContent = '×';
                     deleteBtn.onclick = (e) => {
                         e.stopPropagation();
                         const globalIndex = favorites.findIndex(f => f.url === fav.url);
@@ -1820,12 +1882,12 @@
             filteredFavorites.forEach(fav => {
                 const favElement = document.createElement('a');
                 favElement.className = 'fav-item';
-                favElement.href = '#';
+                favElement.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
                 favElement.innerHTML = `
-                    <span class="fav-title">${fav.title}</span>
-                    ${fav.tags && fav.tags.length ? `<span class="fav-tags">${fav.tags.map(tag => `#${tag}`).join(' ')}</span>` : ''}
+                    ${favChip(fav)}
+                    <span class="fav-title">${escapeHtml(favLabel(fav))}</span>
                 `;
-                favElement.title = `${fav.url}\nFolder: ${fav.folder || 'General'}\nAdded: ${new Date(fav.dateAdded).toLocaleDateString()}\nVisits: ${fav.visitCount || 0}${fav.tags && fav.tags.length ? '\nTags: ' + fav.tags.join(', ') : ''}`;
+                favElement.title = `${fav.title || fav.url}\n${fav.url}\nFolder: ${fav.folder || 'General'}\nAdded: ${new Date(fav.dateAdded).toLocaleDateString()}\nVisits: ${fav.visitCount || 0}${fav.tags && fav.tags.length ? '\nTags: ' + fav.tags.join(', ') : ''}`;
                 favElement.onclick = (e) => {
                     e.preventDefault();
                     fav.visitCount = (fav.visitCount || 0) + 1;
