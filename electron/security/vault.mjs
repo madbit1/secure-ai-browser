@@ -111,6 +111,7 @@ export function createVaultApi({ dataDir }) {
       const enc = encryptJson(entry, unlockedKey);
       db.data.vault_entries.push({ id, created_at: now, updated_at: now, enc });
       await db.write();
+      armVaultLock(); // sliding inactivity window
       return { ok: true, id };
     },
 
@@ -120,6 +121,7 @@ export function createVaultApi({ dataDir }) {
       const items = db.data.vault_entries
         .sort((a, b) => b.created_at - a.created_at)
         .map(r => ({ id: r.id, ...decryptJson(r.enc, unlockedKey) }));
+      armVaultLock(); // sliding inactivity window
       return { ok: true, items };
     },
 
@@ -128,6 +130,7 @@ export function createVaultApi({ dataDir }) {
       if (!unlockedKey) return { ok: false, error: 'Vault locked' };
       db.data.vault_entries = db.data.vault_entries.filter(e => e.id !== id);
       await db.write();
+      armVaultLock(); // sliding inactivity window
       return { ok: true };
     },
 

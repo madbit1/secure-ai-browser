@@ -2171,8 +2171,11 @@ function hardenSession(ses) {
     }
 
     // Allow all Google domains for search functionality
+    // (accounts.youtube.com is Google's sign-in connectivity check —
+    // EasyPrivacy lists it and blocking it breaks Google login)
     if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
-        hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com')) {
+        hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com') ||
+        hostname === 'accounts.youtube.com' || hostname === 'accounts.google.com') {
       callback({ cancel: false });
       return;
     }
