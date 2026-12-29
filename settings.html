@@ -1318,11 +1318,6 @@
                     localStorage.setItem('browser-settings', JSON.stringify(s));
                     break;
                 }
-                case 'darkMode':
-                    if (window.parent && window.parent.toggleDarkMode) {
-                        window.parent.toggleDarkMode();
-                    }
-                    break;
                 case 'httpsOnly':
                     window.browserAPI?.appSetSetting?.('httpsOnly', isActive);
                     break;
