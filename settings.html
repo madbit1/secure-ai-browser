@@ -877,6 +877,18 @@
             <!-- Help & Guide -->
             <div id="help" class="section">
                 <div class="setting-group">
+                    <h3>❓ Help & Guide</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <input type="text" id="helpSearch" placeholder="Search help — try 'unpin', 'container', 'shortcut', 'tor'…"
+                            oninput="filterHelp()"
+                            style="width:100%;padding:8px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        <div id="helpEmpty" style="display:none;color:var(--text-dim);font-style:italic;margin-top:10px;">No help topics match — try a different word.</div>
+                    </div>
+                </div>
+
+                <div id="helpTopics">
+
+                <div class="setting-group help-topic">
                     <h3>❓ How this browser protects you</h3>
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
                         <div class="setting-description" style="line-height:1.7;">
@@ -891,20 +903,6 @@
                             it loads and can escalate a warning. No single layer is perfect — that's why there are
                             several.<br><br>
 
-                            <b>🧅 Tor</b> routes all traffic through the Tor network so sites (and your ISP) see the
-                            exit node's IP, not yours. 🧅 Check compares your real vs exit IP to prove it. If
-                            verification fails, the <b>kill switch</b> blocks traffic rather than leak. In censored
-                            networks use <b>bridges</b> (Tor section → Snowflake needs no setup).<br><br>
-
-                            <b>🔐 Vaults.</b> Passwords live in an AES-256-GCM vault behind your master password and
-                            lock after inactivity. Card details live in a separate stricter wallet: masked by default,
-                            every reveal needs the wallet password, autofill only for 3 minutes. Both stay on this
-                            device.<br><br>
-
-                            <b>📦 Containers.</b> Right-click <b>+ Tab</b> to open tabs in isolated sessions —
-                            Work logged into work accounts, Banking for banks, Temporary wiped on quit. Cookies and
-                            logins never cross containers.<br><br>
-
                             <b>What we can't do.</b> A green check means <i>nothing detected</i>, not "guaranteed safe" —
                             brand-new phishing sites on clean domains can slip past any blocker (this is true for every
                             browser). Tor hides your IP but a site's country detection still shows the exit's country —
@@ -914,23 +912,127 @@
                     </div>
                 </div>
 
-                <div class="setting-group">
-                    <h3>⌨️ Everyday controls</h3>
+                <div class="setting-group help-topic">
+                    <h3>🗂️ Tabs — the small details</h3>
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
                         <div class="setting-description" style="line-height:1.8;">
-                            <b>Ctrl+T/W</b> new/close tab · <b>Ctrl+Tab, Ctrl+1-9</b> switch tabs ·
-                            <b>Ctrl+Shift+T</b> reopen closed tab · <b>Ctrl+L</b> address bar ·
-                            <b>Ctrl+R</b> reload · <b>Ctrl+F</b> search favorites ·
-                            <b>Right-click</b> menus for copy/paste/navigation · <b>F12</b> dev tools (dev mode).<br>
-                            Drag tabs to reorder · right-click a tab to pin (pinned tabs shrink to the site icon) ·
-                            🛡 badge shows what we found on the current site · 📖 reader mode for articles ·
-                            🌓 theme, colors and background in Settings → Appearance · toolbar buttons hide/show in
-                            Settings → Toolbar.
+                            <b>Pin a tab:</b> click the 📍 on a tab. Pinned tabs shrink to a small icon/letter and move to the left.<br>
+                            <b>Unpin a tab:</b> <b>right-click the pinned tab</b> — the pin button is hidden on pinned tabs, so right-click is the way back.<br>
+                            <b>Reorder tabs:</b> drag a tab left/right — works on pinned and normal tabs.<br>
+                            <b>Close a tab:</b> the × on the tab, or Ctrl+W.<br>
+                            <b>Reopen a closed tab:</b> Ctrl+Shift+T (remembers the last 25).<br>
+                            <b>Hover a tab</b> to see the full page title and URL.<br>
+                            <b>New container tab:</b> right-click the <b>+ Tab</b> button → pick Personal / Work / Banking / Shopping / Temporary. A colored dot marks container tabs. Temporary is wiped on quit.
                         </div>
                     </div>
                 </div>
 
-                <div class="setting-group">
+                <div class="setting-group help-topic">
+                    <h3>⌨️ Keyboard shortcuts</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.8;">
+                            <b>Ctrl+T</b> new tab · <b>Ctrl+W</b> close tab · <b>Ctrl+Tab</b> next tab ·
+                            <b>Ctrl+Shift+Tab</b> previous tab · <b>Ctrl+1–9</b> jump to tab ·
+                            <b>Ctrl+Shift+T</b> reopen closed tab · <b>Ctrl+L</b> focus address bar ·
+                            <b>Ctrl+R</b> reload · <b>Ctrl+F</b> favorites search ·
+                            <b>Ctrl +/-/0</b> zoom in / out / reset.<br>
+                            <b>F12</b> or <b>Ctrl+Shift+I</b> dev tools (only when Dev Mode is on — Settings → General).
+                            All shortcuts can be disabled under Settings → General → Controls &amp; Input.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>🖱️ Mouse & right-click</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.8;">
+                            <b>Right-click in a text field:</b> Cut / Copy / Paste / Select All.<br>
+                            <b>Right-click a link:</b> open in new tab or copy the link.<br>
+                            <b>Right-click anywhere:</b> Back / Forward / Reload (+ Inspect in Dev Mode).<br>
+                            <b>Right-click a pinned tab:</b> unpin it.<br>
+                            <b>Right-click the + Tab button:</b> container tab menu.<br>
+                            The whole context menu can be turned off in Settings → General → Controls &amp; Input.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>🧅 Tor, kill switch & bridges</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            <b>Enable:</b> Settings → Tor → Enable Tor, or the 🧅 toolbar button. 🧅 Check proves it —
+                            it compares your real IP to the Tor exit IP.<br>
+                            <b>New identity:</b> Settings → Tor → New Identity gives a fresh exit circuit (new apparent location).<br>
+                            <b>Kill switch:</b> if Tor verification fails, web traffic stops rather than leaking your real IP —
+                            it recovers on its own, and test/local pages keep working during it.<br>
+                            <b>Blocked country/network?</b> Settings → Tor → Bridges → <b>Snowflake</b> needs no setup;
+                            obfs4/WebTunnel need bridge lines from bridges.torproject.org.<br>
+                            <b>Sites detecting "another country":</b> that's the exit node location — proof it's working, not a leak.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>🛡️ Site safety, warnings & trust</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            <b>The 🛡 badge</b> in the toolbar opens the safety sheet for the current site — encryption,
+                            Tor status, what our checks found, and the honest limits.<br>
+                            <b>Warning page:</b> a blocked/risky site shows Leave or "Trust &amp; proceed". Trust adds the
+                            site to <b>your trust list</b> (Settings → Security) — it still gets scanned every visit; trust
+                            is not a bypass.<br>
+                            <b>Voting:</b> the 👍/👎 in the safety sheet records whether you feel safe — it helps flag
+                            sites the checks missed.<br>
+                            <b>🤖 AI warnings:</b> a red AI banner means the local model flagged the page after it loaded —
+                            the safest action is ← Leave.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>🔐 Vault, card wallet & sign-in</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            <b>Password vault:</b> Settings → Password Vault. Logins are captured when you submit a login
+                            form, and a 🔐 badge offers to fill them on your next visit — only while the vault is unlocked.<br>
+                            <b>Auto-lock:</b> the vault locks after inactivity (default 10 min — Security → Private Data).
+                            The card wallet always locks 3 min after unlock.<br>
+                            <b>Card wallet:</b> Settings → Card Wallet — separate password, masked by default, every reveal
+                            re-asks the password. Autofill badges on card forms only exist during the 3-min window.<br>
+                            <b>Windows PIN / passkey popups:</b> that's Windows Hello offering your passkey — Cancel falls
+                            back to email+password. The passkey lives in Windows, not in this browser.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>⭐ Favorites & productivity</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.8;">
+                            <b>Save:</b> ☆ star or 📚 Bookmark button → pick a folder + tags.<br>
+                            <b>Favorites bar:</b> Settings → General → Show Favorites Bar — the search box is always
+                            visible there for big lists.<br>
+                            <b>Manage:</b> Settings → Favorites — search, folder filter, sort, import (Chrome/Edge/Brave/
+                            Opera or an HTML file — Firefox: export HTML first), export.<br>
+                            <b>📖 Reader mode:</b> clean article view on text pages — click again or ✕ to exit.<br>
+                            <b>🗑️ Clear data:</b> Settings → Security → Private Data — cache / cookies / site data / all.<br>
+                            <b>Session restore:</b> your tabs are saved on quit and restored on launch automatically.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>📦 Extensions (.secx)</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            Our own extension format — install <b>.secx</b> files in Settings → Extensions, toggle per-extension,
+                            remove any time. They run page code on matching sites only. A demo extension is bundled in the
+                            app's <i>extensions</i> folder.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
                     <h3>🧪 Prove it yourself</h3>
                     <div class="setting-item">
                         <div>
@@ -947,6 +1049,8 @@
                         <button class="btn" onclick="runDeepCheck()">Run Now</button>
                     </div>
                 </div>
+
+                </div><!-- /helpTopics -->
             </div>
         </div>
     </div>
@@ -1084,6 +1188,18 @@
                 default:
                     console.log(`Toggle ${setting}:`, isActive);
             }
+        }
+
+        function filterHelp() {
+            const q = (document.getElementById('helpSearch').value || '').toLowerCase().trim();
+            const topics = document.querySelectorAll('#helpTopics .help-topic');
+            let visible = 0;
+            topics.forEach(t => {
+                const match = !q || t.textContent.toLowerCase().includes(q);
+                t.style.display = match ? '' : 'none';
+                if (match) visible++;
+            });
+            document.getElementById('helpEmpty').style.display = visible ? 'none' : 'block';
         }
 
         async function runDeepCheck() {
