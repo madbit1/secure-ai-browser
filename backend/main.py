@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from .emailer import EmailRequest, send_email
 from .tor_control import start_tor, stop_tor, tor_status, new_identity
@@ -60,6 +60,13 @@ def tor_stop():
 def tor_newnym():
     ok = new_identity()
     return {"ok": ok}
+
+
+# Used by the app's security tests to verify outgoing request headers
+# (UA normalization, Client Hints stripping, Accept-Language).
+@app.get("/echo-headers")
+def echo_headers(request: Request):
+    return {"headers": dict(request.headers)}
 
 
 if __name__ == "__main__":

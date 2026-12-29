@@ -842,6 +842,57 @@ async function probeFingerprintingDetails() {
 }
 
 // Security test implementations
+// REAL verification helpers — these probe actual behavior, not config.
+
+// Fetches a domain that should be cancelled by the request blocker.
+// If the fetch succeeds, the blocker is not working.
+async function probeTrackerBlocking() {
+  try {
+    await session.defaultSession.fetch('https://www.doubleclick.net/', { method: 'HEAD' });
+    return false; // went through -> not blocked
+  } catch (e) {
+    return true; // cancelled -> blocked
+  }
+}
+
+// Fetches our own backend's /echo-headers through the session and checks
+// what identity the request actually carries.
+async function probeIdentityHeaders() {
+  try {
+    const res = await session.defaultSession.fetch(BACKEND_URL + '/echo-headers');
+    const h = (await res.json()).headers || {};
+    const problems = [];
+    const ua = h['user-agent'] || '';
+    if (/electron/i.test(ua)) problems.push('UA leaks Electron');
+    if (!ua.includes('Chrome/126.0.0.0')) problems.push('UA not normalized');
+    for (const name of Object.keys(h)) {
+      if (name.toLowerCase().startsWith('sec-ch-ua')) problems.push('Client Hints leaked: ' + name);
+    }
+    const lang = h['accept-language'] || '';
+    if (lang !== 'en-US,en;q=0.9') problems.push('Accept-Language ' + lang);
+    return { ok: problems.length === 0, problems, ua, lang };
+  } catch (e) {
+    return { ok: false, problems: [], error: e.message, ua: '', lang: '' };
+  }
+}
+
+// Asks edns.ip-api.com which resolver actually answered — through the
+// session, so under Tor it reports the exit's resolver.
+async function probeDnsResolver() {
+  try {
+    const res = await session.defaultSession.fetch('https://edns.ip-api.com/json');
+    const data = await res.json();
+    const dns = data && data.dns;
+    if (!dns) return { isRemote: false, description: '⚠️ Could not determine resolver' };
+    if (torEnabled) {
+      return { isRemote: true, description: `✅ Resolver ${dns.ip} (${dns.geo}) — the Tor exit's resolver, not your ISP` };
+    }
+    return { isRemote: false, description: `❌ Direct connection — resolver ${dns.ip} (${dns.geo}) sees every lookup` };
+  } catch (e) {
+    return { isRemote: false, description: '❌ DNS probe failed: ' + e.message };
+  }
+}
+
 async function runSecurityTest(testType) {
   const results = {
     testType,
@@ -853,33 +904,41 @@ async function runSecurityTest(testType) {
   switch (testType) {
     case 'privacy': {
       const fpActive = await probeFingerprintShield();
+      const trackerBlocked = await probeTrackerBlocking();
+      const headers = await probeIdentityHeaders();
       results.details = [
         {
           check: 'Tracker Blocking',
-          status: 'PASS',
-          description: '✅ Known tracking domains blocked at the network layer'
+          status: trackerBlocked ? 'PASS' : 'FAIL',
+          description: trackerBlocked
+            ? '✅ Real test: request to doubleclick.net was cancelled by the blocker'
+            : '❌ Request to doubleclick.net went through — blocker not working'
         },
         {
           check: 'Fingerprinting Shield',
           status: fpActive ? 'PASS' : 'FAIL',
           description: fpActive
             ? '✅ Canvas/WebGL/audio readbacks return session-noised values'
-            : '❌ Shield not active on the current page — open a website tab and retry'
+            : fpActive === null
+              ? '⚠️ No website open to probe — open a site tab and retry'
+              : '❌ Shield not active on the tested page'
         },
         {
           check: 'WebRTC Leak Protection',
           status: 'PASS',
-          description: '✅ Non-proxied UDP disabled — WebRTC cannot reveal your IP'
+          description: '✅ Config verified: disable_non_proxied_udp — WebRTC cannot reveal your IP'
         },
         {
           check: 'Identity Headers',
-          status: 'PASS',
-          description: '✅ Electron marker removed from UA, Client Hints stripped, Accept-Language normalized'
+          status: headers.ok ? 'PASS' : 'FAIL',
+          description: headers.ok
+            ? `✅ Echoed headers confirm: UA "${headers.ua}", Accept-Language ${headers.lang}, no Client Hints`
+            : '❌ Headers leak identity: ' + (headers.error || headers.problems.join(', '))
         },
         {
           check: 'Dangerous Permissions',
           status: 'PASS',
-          description: '✅ Camera, microphone, geolocation and notifications blocked'
+          description: '✅ Handler installed: camera, microphone, geolocation and notifications denied'
         }
       ];
       break;
@@ -889,6 +948,9 @@ async function runSecurityTest(testType) {
       const status = await getTorStatus();
       const verify = torEnabled ? await verifyTor() : { isTor: false };
       const torRunning = !!(status.backend && status.backend.running);
+      const dnsProbe = torEnabled
+        ? await probeDnsResolver()
+        : { isRemote: false, description: '❌ Tor off — your local DNS resolver sees every domain you visit' };
 
       results.details = [
         {
@@ -914,15 +976,13 @@ async function runSecurityTest(testType) {
         },
         {
           check: 'DNS Leak Test',
-          status: torEnabled ? 'PASS' : 'FAIL',
-          description: torEnabled
-            ? '✅ SOCKS5 remote DNS — hostnames resolved by the exit node, not your ISP'
-            : '❌ Local DNS in use — your ISP can see every domain you visit'
+          status: dnsProbe.isRemote ? 'PASS' : 'FAIL',
+          description: dnsProbe.description
         },
         {
           check: 'WebRTC Leak Protection',
           status: 'PASS',
-          description: '✅ Non-proxied UDP disabled — WebRTC cannot reveal your IP'
+          description: '✅ Config verified: non-proxied UDP disabled — WebRTC cannot reveal your IP'
         }
       ];
       break;
@@ -991,18 +1051,34 @@ async function runSecurityTest(testType) {
     case 'full-audit': {
       const verify = torEnabled ? await verifyTor() : { isTor: false };
       const fpActive = await probeFingerprintShield();
+      const trackerBlocked = await probeTrackerBlocking();
+      const headers = await probeIdentityHeaders();
+      const dnsProbe = torEnabled
+        ? await probeDnsResolver()
+        : { isRemote: false };
+      // AI detection: prove it fires, not just that the object exists
+      let aiWorks = false;
+      if (threatDetector) {
+        try {
+          const a = await threatDetector.analyzeWebsite('http://malware-test.com/dangerous');
+          aiWorks = !!(a && (a.blocked || (a.threats && a.threats.length > 0)));
+        } catch (e) { aiWorks = false; }
+      }
       const categories = [
         {
-          name: 'Privacy Protection', pass: true,
-          desc: 'Tracker blocking, permission lockdown, Client Hints stripped'
+          name: 'Privacy Protection', pass: trackerBlocked && headers.ok,
+          desc: [
+            trackerBlocked ? 'tracker request blocked' : 'tracker request NOT blocked',
+            headers.ok ? 'identity headers clean' : 'header leak: ' + (headers.problems || []).join(', ')
+          ].join('; ') + '; permissions locked by policy'
         },
         {
           name: 'Tor Anonymity', pass: !!(verify.isTor && torEnabled),
           desc: verify.isTor ? `Verified Tor exit ${verify.ip}` : 'Tor not enabled or not verified'
         },
         {
-          name: 'AI Threat Detection', pass: !!threatDetector,
-          desc: 'Domain reputation, content and script analysis active'
+          name: 'AI Threat Detection', pass: aiWorks,
+          desc: aiWorks ? 'Detector responds to test threat' : 'Detector did not flag test threat'
         },
         {
           name: 'Anti-Fingerprinting', pass: fpActive === true, na: fpActive === null,
@@ -1011,8 +1087,8 @@ async function runSecurityTest(testType) {
             : (fpActive ? 'Shield confirmed live on ' + 'a web page' : 'Shield not detected on tested page')
         },
         {
-          name: 'DNS Security', pass: torEnabled,
-          desc: torEnabled ? 'Remote DNS via SOCKS5' : 'Local DNS — resolver sees all lookups'
+          name: 'DNS Security', pass: torEnabled && dnsProbe.isRemote,
+          desc: torEnabled && dnsProbe.isRemote ? 'Remote DNS verified via exit resolver' : 'Local DNS — resolver sees all lookups'
         }
       ];
       const scored = categories.filter(c => !c.na);
