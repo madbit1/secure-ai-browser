@@ -530,6 +530,7 @@ async function enableTor() {
 async function disableTor() {
   torEnabled = false;
   killSwitchActive = false;
+  killSwitchLockdown = false;
   if (autoRotateTimer) {
     clearInterval(autoRotateTimer);
     autoRotateTimer = null;
@@ -550,27 +551,70 @@ async function rotateIdentity() {
   return { success: true, verify };
 }
 
-// Kill switch: if the Tor path can't be verified, block ALL traffic
+// Kill switch: if the Tor path can't be verified, block web traffic
 // rather than silently leaking over a direct connection.
-async function engageKillSwitch(reason) {
+//
+// Design decisions:
+//  - The proxy is PINNED to the Tor SOCKS port while engaged: allowed
+//    traffic still rides Tor (or fails closed if Tor is dead) — nothing
+//    can fall back to a direct connection.
+//  - Verification endpoints, localhost, and trusted hosts stay reachable:
+//    without check.torproject.org the recovery loop could never re-verify
+//    (that's what caused the permanent lockout), and trusted/local flows
+//    like the test pages aren't the leak we're protecting against.
+//  - lockdown:true (reserved for a confirmed hostile detection) blocks
+//    even the allowlist — complete halt.
+const KILL_SWITCH_ALLOW = [
+  'check.torproject.org', 'api.ipify.org', 'ip-api.com',
+  '127.0.0.1', 'localhost', '[::1]', '::1'
+];
+let killSwitchLockdown = false;
+let killSwitchFails = 0;
+
+function killSwitchAllows(hostname) {
+  if (killSwitchLockdown) return false;
+  const h = String(hostname || '').toLowerCase();
+  if (!h) return false;
+  if (KILL_SWITCH_ALLOW.some(d => h === d || h.endsWith('.' + d))) return true;
+  for (const t of trustedHosts) {
+    if (h === t || h.endsWith('.' + t)) return true;
+  }
+  return false;
+}
+
+async function engageKillSwitch(reason, opts = {}) {
   if (killSwitchActive || !torEnabled) return;
   killSwitchActive = true;
+  killSwitchLockdown = !!opts.lockdown;
+  killSwitchFails = 0;
   console.warn('Kill switch engaged:', reason);
+  // Fail closed: pin the proxy so nothing can leak over a direct route
+  // even for allowlisted hosts.
+  await session.defaultSession.setProxy({
+    proxyRules: `socks5://${TOR_SOCKS}`,
+    proxyBypassRules: '<local>'
+  }).catch(() => {});
   if (mainWindow) {
-    mainWindow.webContents.send('tor-kill-switch', { active: true, reason });
+    mainWindow.webContents.send('tor-kill-switch', { active: true, reason, lockdown: killSwitchLockdown });
   }
-  // Background recovery: keep trying to re-verify / rotate
+  // Background recovery: keep trying to re-verify / rotate / resurrect
   (async () => {
     while (killSwitchActive && torEnabled) {
       await new Promise(r => setTimeout(r, 5000));
       const verify = await verifyTor();
       if (verify.isTor) {
         killSwitchActive = false;
+        killSwitchLockdown = false;
         if (verify.ip) lastExitIp = verify.ip;
         if (mainWindow) mainWindow.webContents.send('tor-kill-switch', { active: false });
         return;
       }
+      killSwitchFails++;
       await backendCall('post', '/tor/newnym', 15000);
+      // Tor process may have died — try resurrecting it periodically
+      if (killSwitchFails % 4 === 0) {
+        await backendCall('post', '/tor/start', 30000);
+      }
     }
   })();
 }
@@ -1547,6 +1591,14 @@ async function runSecurityTest(testType) {
     details: []
   };
 
+  if (killSwitchActive) {
+    results.details.push({
+      check: 'Kill Switch',
+      status: 'SKIP',
+      description: '⚠️ Kill switch is active — external checks may show as blocked until Tor re-verifies. Local checks still run.'
+    });
+  }
+
   switch (testType) {
     case 'privacy': {
       const fpActive = await probeFingerprintShield();
@@ -1790,14 +1842,17 @@ async function setupAdvancedPrivacyProtection() {
   // so other browsers can consume the same protection via /blocklist.
   const blocklist = loadBlocklist();
   defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-    // Kill switch: Tor enabled but unverifiable -> block everything
-    if (killSwitchActive) {
-      callback({ cancel: true });
-      return;
-    }
-
     let hostname = '';
     try { hostname = new URL(details.url).hostname; } catch (e) { /* malformed */ }
+
+    // Kill switch: block web traffic, but never the verification endpoints
+    // (recovery needs them), localhost (backend/tests), or trusted hosts —
+    // and the proxy stays pinned to Tor, so allowed traffic can't leak
+    // directly anyway. lockdown mode blocks even these.
+    if (killSwitchActive) {
+      callback({ cancel: !killSwitchAllows(hostname) });
+      return;
+    }
 
     // Allow all Google domains for search functionality
     if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
