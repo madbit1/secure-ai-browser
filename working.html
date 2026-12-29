@@ -1025,9 +1025,11 @@
             const url = document.getElementById('urlInput').value;
             const starBtn = document.getElementById('starBtn');
             if (!url) return;
-            const existingFav = favorites.find(fav => fav.url === url);
+            const key = favKey(url);
+            const existingFav = favorites.find(fav => favKey(fav.url) === key);
             if (existingFav) {
-                favorites = favorites.filter(fav => fav.url !== url);
+                markFavDeleted(url);
+                favorites = favorites.filter(fav => fav !== existingFav);
                 starBtn.innerHTML = '☆';
                 starBtn.style.color = '#666';
                 updateFavoritesList();
@@ -1042,7 +1044,8 @@
             const url = document.getElementById('urlInput').value;
             const starBtn = document.getElementById('starBtn');
             if (!starBtn) return;
-            if (favorites.find(fav => fav.url === url)) {
+            const key = favKey(url);
+            if (favorites.find(fav => favKey(fav.url) === key)) {
                 starBtn.innerHTML = '★';
                 starBtn.style.color = '#f39c12';
                 starBtn.title = 'Remove from favorites';
@@ -1467,6 +1470,14 @@
         }
         
         function saveFavorites() {
+            // Dedupe by canonical key — same page can't be favorited twice
+            const seen = new Set();
+            favorites = favorites.filter(f => {
+                const k = favKey(f.url);
+                if (seen.has(k)) return false;
+                seen.add(k);
+                return true;
+            });
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
         }
 
@@ -1485,19 +1496,31 @@
             });
         }
 
+        // Canonical favorite key: ignores scheme (HTTPS-Only upgrades http→
+        // https), leading www., trailing slashes, case — so a favorite saved
+        // as http://www.x.com/ still matches the live https://x.com.
+        function favKey(u) {
+            try {
+                const p = new URL(/^https?:/i.test(u) ? u : 'https://' + u);
+                const host = p.hostname.toLowerCase().replace(/^www\./, '');
+                const path = p.pathname.replace(/\/+$/, '') || '/';
+                return host + path + p.search;
+            } catch (e) { return String(u || '').toLowerCase().trim(); }
+        }
+
         // Tombstones: URLs deleted here so browser sync/import doesn't
         // resurrect them. Manual re-add clears the tombstone.
         function markFavDeleted(url) {
             try {
                 const s = new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]'));
-                s.add(url);
+                s.add(favKey(url));
                 localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
             } catch (e) {}
         }
         function clearFavDeleted(url) {
             try {
                 const s = new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]'));
-                if (s.delete(url)) localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
+                if (s.delete(favKey(url))) localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
             } catch (e) {}
         }
         
@@ -1535,21 +1558,6 @@
         }
         
         // Initialize on load
-        function updateStarButton() {
-            const url = document.getElementById('urlInput').value;
-            const starBtn = document.getElementById('starBtn');
-            
-            if (favorites.find(fav => fav.url === url)) {
-                starBtn.innerHTML = '★';
-                starBtn.style.color = '#f39c12';
-                starBtn.title = 'Remove from favorites';
-            } else {
-                starBtn.innerHTML = '☆';
-                starBtn.style.color = '#666';
-                starBtn.title = 'Add to favorites';
-            }
-        }
-        
         function setupFavoritesSearch() {
             const searchInput = document.getElementById('favoritesSearch');
             const favoritesList = document.getElementById('favoritesList');

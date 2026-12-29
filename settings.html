@@ -1107,6 +1107,17 @@
             try { return JSON.parse(localStorage.getItem('browser-favorites') || '[]'); } catch (e) { return []; }
         }
 
+        // Canonical key — same normalization as working.html: ignores
+        // scheme, www. and trailing slash so imported variants match.
+        function favKey(u) {
+            try {
+                const p = new URL(/^https?:/i.test(u) ? u : 'https://' + u);
+                const host = p.hostname.toLowerCase().replace(/^www\./, '');
+                const path = p.pathname.replace(/\/+$/, '') || '/';
+                return host + path + p.search;
+            } catch (e) { return String(u || '').toLowerCase().trim(); }
+        }
+
         // Tombstones: URLs the user deleted. Browser sync/import skips these
         // so deletions stick — a manual re-add clears the tombstone.
         function getFavDeleted() {
@@ -1114,7 +1125,7 @@
         }
         function markFavDeleted(url) {
             const s = getFavDeleted();
-            s.add(url);
+            s.add(favKey(url));
             localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
         }
 
@@ -1194,7 +1205,8 @@
 
         function deleteFavorite(url) {
             markFavDeleted(url);
-            const favs = getFavorites().filter(f => f.url !== url);
+            const key = favKey(url);
+            const favs = getFavorites().filter(f => favKey(f.url) !== key);
             localStorage.setItem('browser-favorites', JSON.stringify(favs));
             renderFavoritesList();
             showNotification('Favorite deleted', 'info');
@@ -2252,13 +2264,14 @@
                 return;
             }
             const favorites = JSON.parse(localStorage.getItem('browser-favorites') || '[]');
-            const existing = new Set(favorites.map(f => f.url));
+            const existing = new Set(favorites.map(f => favKey(f.url)));
             const deleted = getFavDeleted();
             let imported = 0, skippedDeleted = 0;
             for (const b of result.bookmarks) {
-                if (existing.has(b.url)) continue;
-                if (deleted.has(b.url)) { skippedDeleted++; continue; }
-                existing.add(b.url);
+                const bk = favKey(b.url);
+                if (existing.has(bk)) continue;
+                if (deleted.has(bk)) { skippedDeleted++; continue; }
+                existing.add(bk);
                 favorites.push({
                     title: b.title, url: b.url, folder: b.folder || 'Imported',
                     tags: [], dateAdded: new Date().toISOString(), visitCount: 0
