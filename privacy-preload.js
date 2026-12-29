@@ -208,6 +208,71 @@ const script = `(function () {
     }
   } catch (e) { /* timezone spoof unavailable */ }
 
+  // --- UA Client Hints (JS side): report Google Chrome, not Chromium/
+  // Electron — sites gate features (e.g. passkeys) on this ---
+  try {
+    const major = (navigator.userAgent.match(/Chrome\/(\d+)/) || [0, '126'])[1];
+    const brands = [
+      { brand: 'Not_A Brand', version: '8' },
+      { brand: 'Chromium', version: major },
+      { brand: 'Google Chrome', version: major }
+    ];
+    const fullVersionList = [
+      { brand: 'Not_A Brand', version: '8.0.0.0' },
+      { brand: 'Chromium', version: major + '.0.0.0' },
+      { brand: 'Google Chrome', version: major + '.0.0.0' }
+    ];
+    const fakeUAData = {
+      brands, mobile: false, platform: 'Windows',
+      getHighEntropyValues: () => Promise.resolve({
+        architecture: 'x86', bitness: '64', brands,
+        fullVersionList, mobile: false, model: '',
+        platform: 'Windows', platformVersion: '15.0.0',
+        uaFullVersion: major + '.0.0.0', wow64: false
+      }),
+      toJSON: () => ({ brands, mobile: false, platform: 'Windows' })
+    };
+    Object.defineProperty(Navigator.prototype, 'userAgentData', {
+      get: () => fakeUAData, configurable: true
+    });
+  } catch (e) { /* userAgentData unavailable */ }
+
+  // --- WebAuthn gesture gate ---------------------------------------------
+  // Spec (and real Chrome) requires a user gesture for credentials.get()/
+  // create(). Without enforcement, sites pop the OS passkey prompt at page
+  // load — before you've even typed an email. Conditional mediation
+  // (autofill UI) stays allowed; modal prompts need a real gesture.
+  try {
+    let lastGesture = 0;
+    for (const evt of ['pointerdown', 'keydown']) {
+      window.addEventListener(evt, () => { lastGesture = Date.now(); }, true);
+    }
+    const notAllowed = () => {
+      const e = new DOMException('The operation either timed out or was not allowed', 'NotAllowedError');
+      return Promise.reject(e);
+    };
+    const origGet = navigator.credentials && navigator.credentials.get &&
+      navigator.credentials.get.bind(navigator.credentials);
+    const origCreate = navigator.credentials && navigator.credentials.create &&
+      navigator.credentials.create.bind(navigator.credentials);
+    const hasGesture = () =>
+      (navigator.userActivation && navigator.userActivation.hasBeenActive) ||
+      (Date.now() - lastGesture < 60000);
+    if (origGet) {
+      navigator.credentials.get = function (opts) {
+        const conditional = opts && opts.mediation === 'conditional';
+        if (!conditional && !hasGesture()) return notAllowed();
+        return origGet(opts);
+      };
+    }
+    if (origCreate) {
+      navigator.credentials.create = function (opts) {
+        if (!hasGesture()) return notAllowed();
+        return origCreate(opts);
+      };
+    }
+  } catch (e) { /* credentials API unavailable */ }
+
   // --- Window size: letterbox to 100px buckets (Tor Browser style) ---
   try {
     const round100 = v => Math.max(100, Math.floor(v / 100) * 100);

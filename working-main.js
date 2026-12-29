@@ -1555,8 +1555,9 @@ async function probeIdentityHeaders() {
     const ua = h['user-agent'] || '';
     if (/electron/i.test(ua)) problems.push('UA leaks Electron');
     if (!ua.includes('Chrome/126.0.0.0')) problems.push('UA not normalized');
-    for (const name of Object.keys(h)) {
-      if (name.toLowerCase().startsWith('sec-ch-ua')) problems.push('Client Hints leaked: ' + name);
+    const chUa = h['sec-ch-ua'] || '';
+    if (!chUa.includes('Chromium') || !chUa.includes('Google Chrome') || /electron/i.test(chUa)) {
+      problems.push('Client Hints inconsistent: ' + (chUa || 'missing'));
     }
     const lang = h['accept-language'] || '';
     if (lang !== 'en-US,en;q=0.9') problems.push('Accept-Language ' + lang);
@@ -1630,7 +1631,7 @@ async function runSecurityTest(testType) {
           check: 'Identity Headers',
           status: headers.ok ? 'PASS' : 'FAIL',
           description: headers.ok
-            ? `✅ Echoed headers confirm: UA "${headers.ua}", Accept-Language ${headers.lang}, no Client Hints`
+            ? `✅ Echoed headers confirm: UA "${headers.ua}", Accept-Language ${headers.lang}, Chrome-consistent Client Hints`
             : '❌ Headers leak identity: ' + (headers.error || headers.problems.join(', '))
         },
         {
@@ -1824,12 +1825,16 @@ async function setupAdvancedPrivacyProtection() {
     '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
   );
 
-  // Strip Client Hints and normalize Accept-Language
+  // Client Hints: real Chrome always sends sec-ch-ua — stripping them while
+  // claiming Chrome in the UA is a bot-detection signature (and breaks
+  // server-side feature gating like Google's passkeys). Send a consistent
+  // fake-Chrome set instead of removing them.
+  const chromeMajor = process.versions.chrome.split('.')[0];
   defaultSession.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
-    for (const name of Object.keys(headers)) {
-      if (name.toLowerCase().startsWith('sec-ch-ua')) delete headers[name];
-    }
+    headers['Sec-CH-UA'] = `"Not_A Brand";v="8", "Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}"`;
+    headers['Sec-CH-UA-Mobile'] = '?0';
+    headers['Sec-CH-UA-Platform'] = '"Windows"';
     headers['Accept-Language'] = 'en-US,en;q=0.9';
     callback({ requestHeaders: headers });
   });
