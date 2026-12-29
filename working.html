@@ -155,6 +155,35 @@
 
         .tab.dragging { opacity: 0.35; }
 
+        /* Containers */
+        .container-dot {
+            display: inline-block;
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            margin-right: 5px;
+            vertical-align: 1px;
+        }
+        #containerMenu {
+            display: none;
+            position: fixed;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px;
+            z-index: 2000;
+            box-shadow: 0 6px 24px rgba(0,0,0,0.4);
+            min-width: 210px;
+        }
+        #containerMenu.open { display: block; }
+        .container-item {
+            padding: 7px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            color: var(--text);
+        }
+        .container-item:hover { background: var(--surface-2); }
+
         /* Safety sheet — slides in under the toolbar, resizes the view
            instead of covering it */
         #safetyPanel {
@@ -289,18 +318,20 @@
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
         <button data-tb="go" onclick="navigate()" title="Navigate to address">Go</button>
         <button data-tb="bookmark" onclick="addBookmarkSimple()" title="Bookmark this page">📚 Bookmark</button>
-        <button data-tb="newtab" onclick="newTab()" title="New tab">+ Tab</button>
+        <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+ Tab</button>
         <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
         <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍 Scan</button>
         <button data-tb="torcheck" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅 Check</button>
         <button data-tb="downloads" onclick="openDownloads()" title="Open Downloads Folder">📁</button>
         <button data-tb="plugins" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
+        <button data-tb="reader" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
         <button data-tb="theme" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark theme">🌙</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
     <div id="tabs"></div>
+    <div id="containerMenu"></div>
 
     <div id="favoritesBar">
         <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
@@ -373,6 +404,48 @@
         
         function newTab() {
             window.browserAPI.createTab('https://google.com');
+        }
+
+        // Containers: right-click "+ Tab" → pick an isolated session
+        let containerDefs = null;
+        if (window.browserAPI.containersList) {
+            window.browserAPI.containersList().then(d => { containerDefs = d; });
+        }
+        async function showContainerMenu(e) {
+            const menu = document.getElementById('containerMenu');
+            if (!containerDefs && window.browserAPI.containersList) {
+                containerDefs = await window.browserAPI.containersList();
+            }
+            const defs = containerDefs || {};
+            const item = (key, label, color, desc) =>
+                `<div class="container-item" onclick="newContainerTab('${key}')">
+                    <span class="container-dot" style="background:${color}"></span>
+                    <b>${escapeHtml(label)}</b> <span style="color:var(--text-dim);font-size:11px;">${desc}</span>
+                 </div>`;
+            menu.innerHTML =
+                `<div class="container-item" onclick="newContainerTab('default')">
+                    <span class="container-dot" style="background:var(--text-dim)"></span>
+                    <b>Default</b> <span style="color:var(--text-dim);font-size:11px;">normal session</span>
+                 </div>` +
+                Object.entries(defs).map(([k, d]) =>
+                    item(k, d.name, d.color,
+                        k === 'temp' ? 'wiped on quit' : 'isolated cookies/logins')).join('');
+            menu.style.left = e.clientX + 'px';
+            menu.style.top = e.clientY + 'px';
+            menu.classList.add('open');
+            const close = () => { menu.classList.remove('open'); document.removeEventListener('click', close); };
+            setTimeout(() => document.addEventListener('click', close), 0);
+        }
+
+        function newContainerTab(container) {
+            document.getElementById('containerMenu').classList.remove('open');
+            window.browserAPI.createTab('https://google.com', container);
+        }
+
+        async function toggleReader() {
+            const r = await window.browserAPI.readerToggle();
+            if (r && !r.ok) uiAlert(r.error || 'Reader unavailable');
+            else if (r && r.state === 'nocontent') uiAlert('No article content found on this page.');
         }
         
         function openSettings() {
@@ -492,11 +565,21 @@
                 const pinIcon = tab.pinned ? '📌' : '📍';
                 let letter = '•';
                 try { letter = new URL(tab.url).hostname.replace(/^www\./, '')[0] || '•'; } catch (e) {}
+                const fav = tab.favicon
+                    ? `<img src="${escapeHtml(tab.favicon)}" style="width:14px;height:14px;vertical-align:-2px;margin-right:4px;" onerror="this.remove()">`
+                    : '';
+
+                const cDef = containerDefs && tab.container && tab.container !== 'default'
+                    ? containerDefs[tab.container] : null;
+                const cDot = cDef
+                    ? `<span class="container-dot" style="background:${cDef.color}" title="${escapeHtml(cDef.name)} container — isolated session"></span>`
+                    : '';
+                if (cDef) tabElement.title += ` | ${cDef.name} container`;
 
                 tabElement.innerHTML = tab.pinned
-                    ? `<span class="tab-letter">${escapeHtml(letter)}</span>`
+                    ? (cDot + (fav || `<span class="tab-letter">${escapeHtml(letter)}</span>`))
                     : `<span class="pin-btn" onclick="pinTab(${tab.index}, event)" title="Pin tab">${pinIcon}</span>
-                       <span class="tab-title">${escapeHtml(title)}</span>
+                       ${cDot}${fav}<span class="tab-title">${escapeHtml(title)}</span>
                        <span class="tab-close" onclick="closeTab(${tab.index}, event)" title="Close tab">×</span>`;
 
                 tabsContainer.appendChild(tabElement);
@@ -567,7 +650,7 @@
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
             go: true, bookmark: true, newtab: true, tortoggle: true,
-            scan: true, torcheck: true, downloads: true, plugins: true, theme: true
+            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true
         };
         function applyToolbarConfig() {
             let cfg = {};

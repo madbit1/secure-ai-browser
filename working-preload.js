@@ -2,7 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Expose API to main world
 const browserAPI = {
-  createTab: (url) => ipcRenderer.invoke('create-tab', url),
+  createTab: (url, container) => ipcRenderer.invoke('create-tab', url, container),
+  containersList: () => ipcRenderer.invoke('containers:list'),
+  readerToggle: () => ipcRenderer.invoke('reader:toggle'),
   switchTab: (index) => ipcRenderer.invoke('switch-tab', index),
   closeTab: (index) => ipcRenderer.invoke('close-tab', index),
   navigate: (url) => ipcRenderer.invoke('navigate', url),
@@ -18,6 +20,8 @@ const browserAPI = {
 
   // Tor
   torEnable: () => ipcRenderer.invoke('tor-enable'),
+  torBridgesGet: () => ipcRenderer.invoke('tor:bridgesGet'),
+  torBridgesSet: (cfg) => ipcRenderer.invoke('tor:bridgesSet', cfg),
   torDisable: () => ipcRenderer.invoke('tor-disable'),
   torStatus: () => ipcRenderer.invoke('tor-status'),
   torVerify: () => ipcRenderer.invoke('tor-verify'),
@@ -40,6 +44,7 @@ const browserAPI = {
   vaultResetWithSecret: (secretKey, newMasterPassword) =>
     ipcRenderer.invoke('vault:resetWithSecret', { secretKey, newMasterPassword }),
   vaultRecoveryInfo: () => ipcRenderer.invoke('vault:getRecoveryInfo'),
+  vaultSetAutoLock: (min) => ipcRenderer.invoke('app:set-setting', { key: 'vaultAutoLockMin', value: min }),
   
   // Tab management
   pinTab: (index) => ipcRenderer.invoke('pin-tab', index),
@@ -71,6 +76,7 @@ const browserAPI = {
   extRemove: (id) => ipcRenderer.invoke('ext:remove', id),
   secLastCheck: () => ipcRenderer.invoke('sec:lastCheck'),
   secDeepCheckNow: () => ipcRenderer.invoke('sec:deepCheckNow'),
+  clearData: (what) => ipcRenderer.invoke('clear-data', what),
   aiStatus: () => ipcRenderer.invoke('ai:status'),
   aiSetEnabled: (on) => ipcRenderer.invoke('ai:setEnabled', on),
   aiSetModel: (m) => ipcRenderer.invoke('ai:setModel', m),

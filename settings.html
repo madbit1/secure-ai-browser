@@ -431,6 +431,29 @@
                         <div id="trustList" style="margin-top:10px;"></div>
                     </div>
                 </div>
+
+                <div class="setting-group">
+                    <h3>🗑️ Private Data</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Clear Browsing Data</div>
+                            <div class="setting-description">Wipe cache, cookies, and site storage. Logins in the vault are unaffected.</div>
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                            <button class="btn" onclick="clearData('cache')">Cache</button>
+                            <button class="btn" onclick="clearData('cookies')">Cookies</button>
+                            <button class="btn" onclick="clearData('storage')">Site Data</button>
+                            <button class="btn btn-danger" onclick="clearData('all')">All</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Vault Auto-Lock</div>
+                            <div class="setting-description">Minutes of inactivity before the login vault locks itself (card wallet always locks after 3 min)</div>
+                        </div>
+                        <input type="number" id="vaultLockMin" min="1" max="120" value="10" style="width:70px;" onchange="setVaultLock(this.value)">
+                    </div>
+                </div>
             </div>
             
             <!-- Tor Settings -->
@@ -474,6 +497,29 @@
                             <div class="setting-description">Most recent verified Tor exit</div>
                         </div>
                         <span style="font-family: monospace; font-size: 12px;" id="torExitIp">—</span>
+                    </div>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div>
+                            <div class="setting-label">Bridges (censored networks)</div>
+                            <div class="setting-description">
+                                If Tor is blocked where you are, bridges hide the connection.
+                                <b>Snowflake</b> needs no setup; <b>obfs4</b> needs bridge lines
+                                (from bridges.torproject.org or an email to bridges@torproject.org).
+                                Applied next time Tor starts.
+                            </div>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+                            <select id="bridgeMode" onchange="bridgeModeChanged()" style="background:var(--card-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px;">
+                                <option value="none">No bridges (direct)</option>
+                                <option value="snowflake">Snowflake (built-in)</option>
+                                <option value="obfs4">obfs4 (custom lines)</option>
+                                <option value="webtunnel">WebTunnel (custom lines)</option>
+                            </select>
+                            <button class="btn" onclick="saveBridges()">Save</button>
+                            <span id="bridgeStatus" style="font-size:12px;color:var(--text-dim);"></span>
+                        </div>
+                        <textarea id="bridgeLines" rows="4" placeholder="obfs4 1.2.3.4:443 FINGERPRINT cert=... iat-mode=0"
+                            style="margin-top:8px;width:100%;background:var(--card-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:12px;display:none;"></textarea>
                     </div>
                 </div>
             </div>
@@ -893,9 +939,22 @@
                         window.parent.toggleDarkMode();
                     }
                     break;
+                case 'httpsOnly':
+                    window.browserAPI?.appSetSetting?.('httpsOnly', isActive);
+                    break;
                 default:
                     console.log(`Toggle ${setting}:`, isActive);
             }
+        }
+
+        async function clearData(what) {
+            const r = await window.browserAPI?.clearData?.(what);
+            showNotification(r?.ok ? `Cleared ${what} data` : `Clear failed: ${r?.error || 'unknown'}`, r?.ok ? 'info' : 'error');
+        }
+
+        async function setVaultLock(min) {
+            await window.browserAPI?.vaultSetAutoLock?.(Number(min) || 10);
+            showNotification('Vault auto-lock updated', 'info');
         }
         
         async function toggleTor(toggle) {
@@ -1012,6 +1071,45 @@
             }
         }
         
+        // --- Tor bridges ---
+        function bridgeModeChanged() {
+            const mode = document.getElementById('bridgeMode').value;
+            const needLines = mode === 'obfs4' || mode === 'webtunnel' || mode === 'custom';
+            document.getElementById('bridgeLines').style.display = needLines ? 'block' : 'none';
+        }
+
+        async function saveBridges() {
+            const api = window.browserAPI;
+            if (!api || !api.torBridgesSet) { uiAlert('Bridge controls unavailable'); return; }
+            const mode = document.getElementById('bridgeMode').value;
+            const bridges = document.getElementById('bridgeLines').value
+                .split('\n').map(s => s.trim()).filter(Boolean);
+            const r = await api.torBridgesSet({ mode, bridges });
+            const st = document.getElementById('bridgeStatus');
+            if (r && r.ok) {
+                st.textContent = r.needs_restart
+                    ? 'Saved — restart Tor (toggle off/on) to apply'
+                    : 'Saved — applies on next Tor start';
+                showNotification('Bridge config saved', 'info');
+            } else {
+                st.textContent = 'Save failed: ' + ((r && r.error) || 'unknown');
+            }
+        }
+
+        (async function initBridges() {
+            const api = window.browserAPI;
+            if (!api || !api.torBridgesGet) return;
+            const r = await api.torBridgesGet();
+            if (!r || r.error) return;
+            document.getElementById('bridgeMode').value = r.mode || 'none';
+            if (r.config && Array.isArray(r.config.bridges)) {
+                document.getElementById('bridgeLines').value = r.config.bridges.join('\n');
+            }
+            document.getElementById('bridgeStatus').textContent =
+                r.pt_available ? '' : '⚠️ pluggable-transport binary not found — bridges unavailable';
+            bridgeModeChanged();
+        })();
+
         let vaultUnlocked = false;
         let storedPasswords = [];
 
@@ -1822,13 +1920,16 @@
                 return;
             }
             const all = [...new Set(Object.values(data.lists).flat())];
-            if (counter) counter.textContent = all.length + ' domains';
-            const names = { trackers: '📡 Trackers', telemetry: '📊 Telemetry', malware_scam: '☠️ Malware / scam', fingerprinting: '🕵️ Fingerprinting' };
-            let html = `<div style="font-size:12px;color:var(--text-dim);margin-bottom:8px;">v${escapeHtml(String(data.version))} — updated ${escapeHtml(data.updated || '')}</div>`;
+            if (counter) counter.textContent = all.length.toLocaleString() + ' domains';
+            const names = { trackers: '📡 Trackers', telemetry: '📊 Telemetry', malware_scam: '☠️ Malware / scam', fingerprinting: '🕵️ Fingerprinting', ads: '📢 Ads', malware: '☣️ Malware / phishing (threat intel)' };
+            let html = `<div style="font-size:12px;color:var(--text-dim);margin-bottom:8px;">v${escapeHtml(String(data.version))} — updated ${escapeHtml(data.updated || '')} — sources: ${escapeHtml((data.sources || []).join(', '))}</div>`;
+            const PREVIEW = 100;
             for (const [key, domains] of Object.entries(data.lists)) {
-                html += `<details style="margin:6px 0;"><summary style="cursor:pointer;color:var(--accent);">${escapeHtml(names[key] || key)} — ${domains.length} domains</summary>` +
+                html += `<details style="margin:6px 0;"><summary style="cursor:pointer;color:var(--accent);">${escapeHtml(names[key] || key)} — ${domains.length.toLocaleString()} domains</summary>` +
                     `<div style="font-family:monospace;font-size:11px;color:var(--text-dim);padding:6px 0 0 16px;column-count:3;">` +
-                    domains.map(d => escapeHtml(d)).join('<br>') + '</div></details>';
+                    domains.slice(0, PREVIEW).map(d => escapeHtml(d)).join('<br>') +
+                    (domains.length > PREVIEW ? `<br><i>…and ${(domains.length - PREVIEW).toLocaleString()} more (full list: GET /blocklist)</i>` : '') +
+                    '</div></details>';
             }
             container.innerHTML = html;
         }
@@ -1969,7 +2070,8 @@
             ['bookmark', '📚 Bookmark'], ['newtab', '+ New Tab'],
             ['tortoggle', '🧅 Tor Toggle'], ['scan', '🔍 Scan'],
             ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads'],
-            ['plugins', '🧩 Protection List'], ['theme', '🌓 Theme Toggle']
+            ['plugins', '🧩 Protection List'], ['reader', '📖 Reader Mode'],
+            ['theme', '🌓 Theme Toggle']
         ];
         function initToolbarConfig() {
             const container = document.getElementById('toolbarConfig');
@@ -2018,6 +2120,11 @@
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('active', !!s[key]);
             }
+            // httpsOnly toggle is the one in Advanced Security
+            const httpsTog = document.querySelector('.toggle[onclick*="httpsOnly"]');
+            if (httpsTog && s.httpsOnly !== undefined) httpsTog.classList.toggle('active', !!s.httpsOnly);
+            const lockEl = document.getElementById('vaultLockMin');
+            if (lockEl && s.vaultAutoLockMin) lockEl.value = s.vaultAutoLockMin;
         }
         loadAppFeatures();
 

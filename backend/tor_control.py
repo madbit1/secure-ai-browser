@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -10,6 +11,25 @@ SOCKS_PORT = 9050
 CONTROL_HOST = "127.0.0.1"
 CONTROL_PORT = 9051
 START_TIMEOUT_SECONDS = 120
+
+# Snowflake needs no custom bridge lines — these are the public brokers
+# shipped by Tor Browser (STUN + domain-fronted rendezvous).
+SNOWFLAKE_BRIDGES = [
+    "snowflake 192.0.2.3:2 2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
+    "fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 "
+    "url=https://1098762253.rsc.cdn77.org fronts=www.cdn77.com,www.phpmyadmin.net "
+    "ice=stun:stun.l.google.com:19302,stun:stun.antisip.com:3478,"
+    "stun:stun.bluesip.net:3478,stun:stun.dus.net:3478,stun:stun.epygi.com:3478,"
+    "stun:stun.sonetel.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,"
+    "stun:stun.voys.nl:3478 utls-imitate=hellorandomizedalpn",
+    "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA "
+    "fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA "
+    "url=https://1098762253.rsc.cdn77.org fronts=www.cdn77.com,www.phpmyadmin.net "
+    "ice=stun:stun.l.google.com:19302,stun:stun.antisip.com:3478,"
+    "stun:stun.bluesip.net:3478,stun:stun.dus.net:3478,stun:stun.epygi.com:3478,"
+    "stun:stun.sonetel.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,"
+    "stun:stun.voys.nl:3478 utls-imitate=hellorandomizedalpn",
+]
 
 
 @dataclass
@@ -35,6 +55,66 @@ def get_tor_binary_path() -> str | None:
         return nix_path
     # fallback to PATH
     return 'tor'
+
+
+def get_pt_binary_path() -> str | None:
+    # lyrebird provides obfs4/webtunnel/snowflake/scramblesuit
+    here = _here()
+    win_path = os.path.join(here, 'tor', 'pluggable_transports', 'lyrebird.exe')
+    nix_path = os.path.join(here, 'tor', 'pluggable_transports', 'lyrebird')
+    if os.path.isfile(win_path):
+        return win_path
+    if os.path.isfile(nix_path):
+        return nix_path
+    return None
+
+
+def _config_path() -> str:
+    return os.path.join(_here(), 'tor-config.json')
+
+
+def load_bridge_config() -> dict:
+    """mode: none | obfs4 | snowflake | webtunnel | custom; bridges: raw lines"""
+    try:
+        with open(_config_path(), 'r', encoding='utf-8') as f:
+            cfg = json.load(f)
+            if isinstance(cfg, dict):
+                return {
+                    "mode": cfg.get("mode", "none"),
+                    "bridges": cfg.get("bridges", []) or [],
+                }
+    except (OSError, ValueError):
+        pass
+    return {"mode": "none", "bridges": []}
+
+
+def save_bridge_config(mode: str, bridges: list) -> dict:
+    mode = (mode or "none").strip().lower()
+    if mode not in ("none", "obfs4", "snowflake", "webtunnel", "custom"):
+        return {"ok": False, "error": f"unknown mode '{mode}'"}
+    clean = []
+    for b in bridges or []:
+        line = str(b).strip()
+        if not line:
+            continue
+        # Only plausible bridge lines make it to the torrc args
+        if line.lower().startswith(("obfs4 ", "webtunnel ", "snowflake ", "scramblesuit ")) \
+                or (line.count(".") >= 3 and ":" in line):
+            clean.append(line)
+    cfg = {"mode": mode, "bridges": clean}
+    with open(_config_path(), 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, indent=2)
+    return {"ok": True, "config": cfg, "needs_restart": _socks_open()}
+
+
+def bridge_status() -> dict:
+    cfg = load_bridge_config()
+    return {
+        "pt_available": get_pt_binary_path() is not None,
+        "mode": cfg["mode"],
+        "bridges": len(cfg["bridges"]),
+        "active": cfg["mode"] != "none",
+    }
 
 
 def _socks_open(timeout: float = 0.5) -> bool:
@@ -81,6 +161,24 @@ def start_tor() -> bool:
         '--GeoIPFile', os.path.join(_here(), 'data', 'geoip'),
         '--GeoIPv6File', os.path.join(_here(), 'data', 'geoip6'),
     ]
+    # Bridges / pluggable transports for censored networks
+    cfg = load_bridge_config()
+    if cfg["mode"] != "none":
+        pt = get_pt_binary_path()
+        if pt:
+            args += [
+                '--ClientTransportPlugin', f'obfs2,obfs3,obfs4,scramblesuit,webtunnel exec {pt}',
+                '--ClientTransportPlugin', f'snowflake exec {pt}',
+                '--UseBridges', '1',
+            ]
+            if cfg["mode"] == "snowflake":
+                bridge_lines = SNOWFLAKE_BRIDGES
+            else:
+                bridge_lines = cfg["bridges"]
+            for line in bridge_lines:
+                args += ['--Bridge', line]
+        else:
+            sys.stderr.write("bridges configured but no pluggable transport binary found\n")
     try:
         log_file = open(os.path.join(data_dir, 'tor.log'), 'ab')
         state.process = subprocess.Popen(

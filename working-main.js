@@ -34,7 +34,7 @@ const navApproved = new Set();       // URLs already cleared by the threat gate
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
 const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
-let appSettings = { devMode: false, shortcuts: true, contextMenu: true };
+let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10 };
 
 function loadAppSettings() {
   try {
@@ -49,10 +49,12 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-settings', () => appSettings);
-ipcMain.handle('app:set-setting', (_e, { key, value }) => {
-  if (key in appSettings) {
-    appSettings[key] = !!value;
-    saveAppSettings();
+ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
+  if (!(key in appSettings)) return appSettings;
+  appSettings[key] = key === 'vaultAutoLockMin' ? Math.max(1, Number(value) || 10) : !!value;
+  saveAppSettings();
+  if (key === 'vaultAutoLockMin') {
+    (await getVault()).setAutoLockMinutes(appSettings.vaultAutoLockMin);
   }
   return appSettings;
 });
@@ -73,11 +75,21 @@ function attachInputHandlers(wc) {
     }
 
     if (!appSettings.shortcuts || !ctrl) return;
-    if (key === 't') { createTab(); e.preventDefault(); }
+    if (key === 't' && input.shift) { reopenClosedTab(); e.preventDefault(); }
+    else if (key === 't') { createTab(); e.preventDefault(); }
     else if (key === 'w') { if (activeTabIndex >= 0) closeTab(activeTabIndex); e.preventDefault(); }
     else if (key === 'l') { mainWindow.webContents.send('focus-url'); e.preventDefault(); }
     else if (key === 'r') { wc.reload(); e.preventDefault(); }
     else if (key === 'f') { mainWindow.webContents.send('focus-favorites-search'); e.preventDefault(); }
+    else if (key === 'tab' && input.shift) { cycleTab(-1); e.preventDefault(); }
+    else if (key === 'tab') { cycleTab(1); e.preventDefault(); }
+    else if (/^[1-9]$/.test(key)) {
+      const idx = key === '9' ? tabs.length - 1 : Number(key) - 1;
+      if (idx < tabs.length) { switchTab(idx); e.preventDefault(); }
+    }
+    else if (key === '=' || key === '+') { wc.setZoomFactor(Math.min(3, wc.getZoomFactor() + 0.1)); e.preventDefault(); }
+    else if (key === '-') { wc.setZoomFactor(Math.max(0.3, wc.getZoomFactor() - 0.1)); e.preventDefault(); }
+    else if (key === '0') { wc.setZoomFactor(1); e.preventDefault(); }
   });
 
   wc.on('context-menu', (_e, params) => {
@@ -114,6 +126,15 @@ function attachInputHandlers(wc) {
 // only downgrades a flagged verdict from interstitial to a warning toast.
 const trustListPath = () => path.join(app.getPath('userData'), 'trust_list.json');
 let trustedHosts = new Set();
+let blockSet = new Set(); // populated from plugin_list.json at session setup
+
+function blocklistHas(hostname) {
+  const parts = String(hostname || '').split('.');
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (blockSet.has(parts.slice(i).join('.'))) return true;
+  }
+  return false;
+}
 
 function loadTrustList() {
   try {
@@ -197,6 +218,7 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       enableRemoteModule: false,
       preload: path.join(__dirname, 'working-preload.js')
     }
@@ -215,9 +237,9 @@ function createWindow() {
     if (!chromeOverlay) layoutActiveView();
   });
   
-  // Create first tab after window loads
+  // Create first tab after window loads — restore the previous session
   mainWindow.webContents.once('did-finish-load', () => {
-    createTab('https://google.com');
+    restoreSession();
   });
 }
 
@@ -237,12 +259,17 @@ function layoutActiveView() {
   }
 }
 
-function createTab(url = 'https://google.com') {
+function createTab(url = 'https://google.com', container = 'default') {
+  const containerSes = container !== 'default' && CONTAINER_DEFS[container]
+    ? containerSession(container)
+    : null;
   const view = new BrowserView({
 
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      ...(containerSes ? { session: containerSes } : {}),
       // Internal secure:// pages get the app API; external sites get the
       // privacy preload (fingerprint shield, no app API)
       ...(url.startsWith('secure://')
@@ -329,6 +356,25 @@ function createTab(url = 'https://google.com') {
     }
     if (!/^https?:/i.test(navUrl)) return; // internal/data URLs pass
     if (navApproved.has(navUrl)) { navApproved.delete(navUrl); return; }
+
+    // HTTPS-Only: upgrade before anything loads. .onion stays http —
+    // hidden services are end-to-end encrypted through Tor already.
+    let navHostPre = '';
+    try { navHostPre = new URL(navUrl).hostname; } catch (e2) { /* malformed */ }
+    if (appSettings.httpsOnly && /^http:\/\//i.test(navUrl) &&
+        !navHostPre.endsWith('.onion') &&
+        !/^(localhost|127\.|::1|\[::1\])/.test(navHostPre)) {
+      e.preventDefault();
+      const upgraded = navUrl.replace(/^http:/i, 'https:');
+      view.webContents.loadURL(upgraded);
+      if (mainWindow) {
+        mainWindow.webContents.send('sec-event', {
+          kind: 'https', type: 'info',
+          message: `🔒 Upgraded to HTTPS: ${navHostPre}`
+        });
+      }
+      return;
+    }
     let navHost = '';
     try { navHost = new URL(navUrl).hostname; } catch (e2) { /* malformed URL */ }
 
@@ -347,7 +393,19 @@ function createTab(url = 'https://google.com') {
         mainWindow.webContents.send('threat-analysis',
           trusted ? { ...analysis, trusted: true } : analysis);
       }
-      const risky = analysis.blocked ||
+      // Blocklist hit on the main frame: show the interstitial instead of
+      // a bare network error (subresources are still net-cancelled).
+      const listed = blocklistHas(navHost);
+      if (listed && !analysis.threats.some(t => t.type === 'blocklist')) {
+        analysis.threats.push({
+          type: 'blocklist', severity: 'high',
+          description: 'Domain is on the shared protection list (EasyList/HaGeZi feeds)'
+        });
+        if (analysis.protectionLevel === 'LOW' || analysis.protectionLevel === 'MEDIUM') {
+          analysis.protectionLevel = 'HIGH';
+        }
+      }
+      const risky = analysis.blocked || listed ||
         analysis.protectionLevel === 'HIGH' ||
         analysis.protectionLevel === 'MAXIMUM';
       if (risky && !trusted) {
@@ -360,7 +418,7 @@ function createTab(url = 'https://google.com') {
     })();
   });
   
-  tabs.push({ view, url, title: 'New Tab', pinned: false });
+  tabs.push({ view, url, title: 'New Tab', pinned: false, container });
   activeTabIndex = tabs.length - 1;
   
   mainWindow.setBrowserView(view);
@@ -379,13 +437,20 @@ function createTab(url = 'https://google.com') {
   }
   
   view.webContents.on('page-title-updated', (e, title) => {
-    tabs[activeTabIndex].title = title;
-    updateTabsList();
+    const t = tabs.find(x => x.view === view);
+    if (t) { t.title = title; updateTabsList(); }
+  });
+
+  view.webContents.on('page-favicon-updated', (e, favicons) => {
+    const t = tabs.find(x => x.view === view);
+    if (t && favicons && favicons[0]) { t.favicon = favicons[0]; updateTabsList(); }
   });
   
   view.webContents.on('did-navigate', (e, newUrl) => {
-    tabs[activeTabIndex].url = newUrl;
-    mainWindow.webContents.send('url-changed', newUrl);
+    const t = tabs.find(x => x.view === view);
+    if (t) t.url = newUrl;
+    if (t === tabs[activeTabIndex]) mainWindow.webContents.send('url-changed', newUrl);
+    saveSessionState();
 
     // Real-time threat analysis
     scanWebsiteForThreats(newUrl, view.webContents);
@@ -419,7 +484,9 @@ function updateTabsList() {
     title: tab.title,
     url: tab.url,
     active: index === activeTabIndex,
-    pinned: tab.pinned || false
+    pinned: tab.pinned || false,
+    favicon: tab.favicon || null,
+    container: tab.container || 'default'
   }));
   mainWindow.webContents.send('tabs-updated', tabsData);
 }
@@ -435,10 +502,61 @@ function switchTab(index) {
   }
 }
 
+const closedTabs = []; // Ctrl+Shift+T reopen stack
+
+// --- Session restore: persist tab set, reload it on next launch ---
+const sessionPath = () => path.join(app.getPath('userData'), 'session.json');
+let sessionSaveTimer = null;
+
+function saveSessionState() {
+  if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = setTimeout(() => {
+    try {
+      const state = tabs
+        .filter(t => /^(https?|secure):/i.test(t.url || ''))
+        .map(t => ({ url: t.url, pinned: !!t.pinned, container: t.container || 'default' }));
+      fs.mkdirSync(path.dirname(sessionPath()), { recursive: true });
+      fs.writeFileSync(sessionPath(), JSON.stringify(state));
+    } catch (e) { /* best effort */ }
+  }, 500);
+}
+
+function restoreSession() {
+  try {
+    const state = JSON.parse(fs.readFileSync(sessionPath(), 'utf8'));
+    if (Array.isArray(state) && state.length) {
+      for (const t of state.slice(0, 20)) {
+        createTab(t.url, t.container && CONTAINER_DEFS[t.container] ? t.container : 'default');
+        tabs[tabs.length - 1].pinned = !!t.pinned;
+      }
+      switchTab(0);
+      updateTabsList();
+      return;
+    }
+  } catch (e) { /* no saved session */ }
+  createTab('https://google.com');
+}
+
+function cycleTab(dir) {
+  if (tabs.length < 2) return;
+  switchTab((activeTabIndex + dir + tabs.length) % tabs.length);
+}
+
+function reopenClosedTab() {
+  const last = closedTabs.pop();
+  if (last) createTab(last.url, last.container);
+}
+
 function closeTab(index) {
   if (index >= 0 && index < tabs.length) {
-    tabs[index].view.webContents.destroy();
+    const closing = tabs[index];
+    if (/^https?:/i.test(closing.url || '')) {
+      closedTabs.push({ url: closing.url, container: closing.container || 'default' });
+      if (closedTabs.length > 25) closedTabs.shift();
+    }
+    closing.view.webContents.destroy();
     tabs.splice(index, 1);
+    saveSessionState();
     
     if (tabs.length === 0) {
       createTab('https://google.com');
@@ -451,8 +569,77 @@ function closeTab(index) {
 }
 
 // IPC handlers
-ipcMain.handle('create-tab', (e, url) => {
-  createTab(url);
+ipcMain.handle('create-tab', (e, url, container) => {
+  createTab(url, container);
+});
+
+ipcMain.handle('containers:list', () => CONTAINER_DEFS);
+
+// Reader mode: extract the article in-page, render a clean overlay.
+// Heuristic: prefer <article>/<main>, else the element with the densest
+// paragraph text. Runs in the page (no privs needed), toggle removes it.
+const READER_JS = `(() => {
+  const existing = document.getElementById('sec-reader');
+  if (existing) { existing.remove(); return 'closed'; }
+  const clean = document.body.cloneNode(true);
+  clean.querySelectorAll('script,style,noscript,iframe,svg,form,nav,aside,footer,header,select,button,input,' +
+    '[role="banner"],[role="navigation"],[role="complementary"],.ad,.ads,.sidebar,.comments,#comments')
+    .forEach(n => n.remove());
+  let best = clean.querySelector('article') || clean.querySelector('main');
+  if (!best || (best.innerText || '').length < 400) {
+    let top = null, topScore = 0;
+    clean.querySelectorAll('div,section,td').forEach(el => {
+      let score = 0;
+      el.querySelectorAll(':scope > p, :scope > div > p').forEach(p => {
+        const t = (p.innerText || '').trim();
+        if (t.length > 40) score += Math.min(t.length, 500);
+      });
+      if (score > topScore) { topScore = score; top = el; }
+    });
+    if (top && topScore > (best ? (best.innerText || '').length : 0)) best = top;
+  }
+  if (!best || (best.innerText || '').trim().length < 200) return 'nocontent';
+  const title = document.title || '';
+  const overlay = document.createElement('div');
+  overlay.id = 'sec-reader';
+  const content = document.createElement('div');
+  const h = document.createElement('h1'); h.textContent = title;
+  content.appendChild(h);
+  best.querySelectorAll('p,h2,h3,blockquote,ul,ol,pre,figure,img').forEach(n => {
+    if (n.tagName === 'IMG' && !n.src) return;
+    const txt = (n.innerText || '').trim();
+    if (n.tagName !== 'IMG' && txt.length < 2) return;
+    content.appendChild(n.cloneNode(true));
+  });
+  const style = document.createElement('style');
+  style.textContent = '#sec-reader{position:fixed;inset:0;z-index:2147483647;background:#f7f5ef;color:#1a1a1a;' +
+    'overflow-y:auto;font:18px/1.75 Georgia,serif;padding:48px 20px;}' +
+    '#sec-reader .rc{max-width:720px;margin:0 auto;}' +
+    '#sec-reader h1{font-size:30px;line-height:1.3;margin:0 0 24px;}' +
+    '#sec-reader p{margin:0 0 18px;}#sec-reader img{max-width:100%;height:auto;}' +
+    '#sec-reader pre{background:#eee;padding:12px;overflow-x:auto;font-size:14px;}' +
+    '#sec-reader blockquote{border-left:3px solid #ccc;padding-left:16px;color:#444;font-style:italic;}' +
+    '#sec-reader .rclose{position:fixed;top:14px;right:20px;font:14px sans-serif;background:#333;color:#fff;' +
+    'border:none;border-radius:6px;padding:8px 14px;cursor:pointer;}';
+  const wrap = document.createElement('div'); wrap.className = 'rc';
+  wrap.appendChild(content);
+  const btn = document.createElement('button'); btn.className = 'rclose';
+  btn.textContent = '✕ Exit Reader';
+  btn.onclick = () => overlay.remove();
+  overlay.appendChild(style); overlay.appendChild(btn); overlay.appendChild(wrap);
+  document.documentElement.appendChild(overlay);
+  return 'open';
+})()`;
+
+ipcMain.handle('reader:toggle', async () => {
+  const t = tabs[activeTabIndex];
+  if (!t || !/^https?:/i.test(t.url || '')) return { ok: false, error: 'No web page in this tab' };
+  try {
+    const r = await t.view.webContents.executeJavaScript(READER_JS, true);
+    return { ok: true, state: r };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 });
 
 ipcMain.handle('switch-tab', (e, index) => {
@@ -560,9 +747,9 @@ async function ensureBackend() {
   return false;
 }
 
-async function backendCall(method, urlPath, timeout = 30000) {
+async function backendCall(method, urlPath, timeout = 30000, data) {
   try {
-    const res = await axios({ method, url: `${BACKEND_URL}${urlPath}`, timeout });
+    const res = await axios({ method, url: `${BACKEND_URL}${urlPath}`, timeout, data });
     return res.data;
   } catch (err) {
     return { error: err.message };
@@ -597,7 +784,7 @@ async function enableTor() {
   if (!(await waitForTorRunning())) {
     return { success: false, error: 'Tor SOCKS proxy did not come up' };
   }
-  await session.defaultSession.setProxy({
+  applyProxyAllSessions({
     proxyRules: `socks5://${TOR_SOCKS}`,
     proxyBypassRules: '<local>'
   });
@@ -617,7 +804,7 @@ async function disableTor() {
     autoRotateTimer = null;
   }
   stopTorWatchdog();
-  await session.defaultSession.setProxy({ mode: 'direct' });
+  applyProxyAllSessions({ mode: 'direct' });
   await backendCall('post', '/tor/stop');
   return { success: true };
 }
@@ -671,10 +858,10 @@ async function engageKillSwitch(reason, opts = {}) {
   console.warn('Kill switch engaged:', reason);
   // Fail closed: pin the proxy so nothing can leak over a direct route
   // even for allowlisted hosts.
-  await session.defaultSession.setProxy({
+  applyProxyAllSessions({
     proxyRules: `socks5://${TOR_SOCKS}`,
     proxyBypassRules: '<local>'
-  }).catch(() => {});
+  });
   if (mainWindow) {
     mainWindow.webContents.send('tor-kill-switch', { active: true, reason, lockdown: killSwitchLockdown });
   }
@@ -765,6 +952,10 @@ ipcMain.handle('tor-enable', async () => {
   }
   return result;
 });
+ipcMain.handle('tor:bridgesGet', () => backendCall('get', '/tor/bridges', 10000));
+ipcMain.handle('tor:bridgesSet', (_e, cfg) =>
+  backendCall('post', '/tor/bridges', 10000, cfg || { mode: 'none', bridges: [] }));
+
 ipcMain.handle('tor-disable', async () => {
   const result = await disableTor();
   if (mainWindow) mainWindow.webContents.send('tor-status-changed', { enabled: torEnabled, ip: null });
@@ -818,6 +1009,7 @@ async function getVault() {
   if (!vaultApi) {
     const { createVaultApi } = await import('./electron/security/vault.mjs');
     vaultApi = createVaultApi({ dataDir: path.join(app.getPath('userData'), 'vault') });
+    vaultApi.setAutoLockMinutes(appSettings.vaultAutoLockMin);
   }
   return vaultApi;
 }
@@ -1066,6 +1258,25 @@ function startSecurityScheduler() {
 ipcMain.handle('sec:lastCheck', () => lastCheckResult);
 ipcMain.handle('sec:deepCheckNow', () => { deepSecurityCheck(); return true; });
 
+// Clear browsing data — all or a specific class
+ipcMain.handle('clear-data', async (_e, what = 'all') => {
+  const ses = session.defaultSession;
+  try {
+    if (what === 'cache' || what === 'all') await ses.clearCache();
+    if (what === 'cookies' || what === 'all') {
+      await ses.clearStorageData({ storages: ['cookies'] });
+    }
+    if (what === 'storage' || what === 'all') {
+      await ses.clearStorageData({
+        storages: ['localstorage', 'indexeddb', 'serviceworkers', 'cachestorage', 'websql', 'filesystem']
+      });
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 // --- Local AI via Ollama --------------------------------------------------
 // Privacy property that matters: all inference is local — page content sent
 // to 127.0.0.1:11434 never leaves the machine. No cloud API, no keys.
@@ -1280,6 +1491,7 @@ ipcMain.handle('reorder-tab', (_e, { from, to }) => {
   tabs.splice(to, 0, moved);
   if (activeView) activeTabIndex = tabs.findIndex(t => t.view === activeView);
   updateTabsList();
+  saveSessionState();
   return { ok: true };
 });
 
@@ -1415,6 +1627,7 @@ ipcMain.handle('pin-tab', (e, index) => {
   if (index >= 0 && index < tabs.length) {
     tabs[index].pinned = !tabs[index].pinned;
     updateTabsList();
+    saveSessionState();
     return { success: true, pinned: tabs[index].pinned };
   }
   return { success: false };
@@ -1895,13 +2108,12 @@ async function runSecurityTest(testType) {
   return results;
 }
 
-// Advanced privacy protection setup
-async function setupAdvancedPrivacyProtection() {
-  const defaultSession = session.defaultSession;
-
+// Every session (default + container partitions) gets identical hardening —
+// a container that bypassed the blocklist or kill switch would be a hole.
+function hardenSession(ses) {
   // Normalize User-Agent: removes the Electron marker and freezes the Chrome
   // version so our exact build is not identifiable
-  defaultSession.setUserAgent(
+  ses.setUserAgent(
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
     '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
   );
@@ -1911,7 +2123,7 @@ async function setupAdvancedPrivacyProtection() {
   // server-side feature gating like Google's passkeys). Send a consistent
   // fake-Chrome set instead of removing them.
   const chromeMajor = process.versions.chrome.split('.')[0];
-  defaultSession.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
+  ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
     headers['Sec-CH-UA'] = `"Not_A Brand";v="8", "Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}"`;
     headers['Sec-CH-UA-Mobile'] = '?0';
@@ -1920,14 +2132,7 @@ async function setupAdvancedPrivacyProtection() {
     callback({ requestHeaders: headers });
   });
 
-  // Enhanced IP protection
-  await cookieHandler.enhanceIpProtection(defaultSession);
-
-  // Block tracking and ads (but allow essential functionality).
-  // Domain list is shared with the backend API (backend/plugin_list.json)
-  // so other browsers can consume the same protection via /blocklist.
-  const blocklist = loadBlocklist();
-  defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+  ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
     let hostname = '';
     try { hostname = new URL(details.url).hostname; } catch (e) { /* malformed */ }
 
@@ -1940,6 +2145,15 @@ async function setupAdvancedPrivacyProtection() {
       return;
     }
 
+    // HTTPS-Only: upgrade plain-http subresources too — never .onion or
+    // localhost (hidden services are encrypted through Tor; local is dev).
+    if (appSettings.httpsOnly && /^http:\/\//i.test(details.url) &&
+        !hostname.endsWith('.onion') &&
+        !/^(localhost|127\.|::1|\[::1\])/.test(hostname)) {
+      callback({ redirectURL: details.url.replace(/^http:/i, 'https:') });
+      return;
+    }
+
     // Allow all Google domains for search functionality
     if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
         hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com')) {
@@ -1947,12 +2161,12 @@ async function setupAdvancedPrivacyProtection() {
       return;
     }
 
-    const isBlocked = blocklist.some(d => hostname === d || hostname.endsWith('.' + d));
-    callback({ cancel: isBlocked });
+    // Suffix-walk lookup: O(labels) per request — matters at 200k+ domains.
+    callback({ cancel: blocklistHas(hostname) });
   });
   
   // Set strict privacy headers
-  defaultSession.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
+  ses.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
     const responseHeaders = details.responseHeaders || {};
     
     // Remove tracking headers
@@ -1964,7 +2178,7 @@ async function setupAdvancedPrivacyProtection() {
   });
   
   // Block dangerous permissions
-  defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+  ses.setPermissionRequestHandler((webContents, permission, callback) => {
     // Block potentially dangerous permissions
     const dangerousPermissions = ['camera', 'microphone', 'geolocation', 'notifications'];
     
@@ -1974,6 +2188,48 @@ async function setupAdvancedPrivacyProtection() {
       callback(true);
     }
   });
+}
+
+// --- Containers: per-tab isolated sessions (cookies/storage/logins split).
+// 'temp' is an in-memory partition — wiped on quit (throwaway browsing).
+const CONTAINER_DEFS = {
+  personal: { name: 'Personal', color: '#3b82f6' },
+  work:     { name: 'Work',     color: '#f97316' },
+  banking:  { name: 'Banking',  color: '#22c55e' },
+  shopping: { name: 'Shopping', color: '#a855f7' },
+  temp:     { name: 'Temporary', color: '#6b7280' }
+};
+const containerSessions = new Map();
+let currentProxyConfig = { mode: 'direct' };
+
+function containerSession(name) {
+  const key = name === 'temp'
+    ? 'container-temp'
+    : 'persist:container-' + name.replace(/[^a-z0-9_-]/gi, '').toLowerCase();
+  if (!containerSessions.has(key)) {
+    const ses = session.fromPartition(key);
+    hardenSession(ses);
+    ses.setProxy(currentProxyConfig).catch(() => {});
+    containerSessions.set(key, ses);
+  }
+  return containerSessions.get(key);
+}
+
+// Proxy changes must reach every live session or a container would leak
+// directly while the default session rides Tor.
+function applyProxyAllSessions(cfg) {
+  currentProxyConfig = cfg;
+  session.defaultSession.setProxy(cfg).catch(() => {});
+  for (const s of containerSessions.values()) s.setProxy(cfg).catch(() => {});
+}
+
+// Advanced privacy protection setup
+async function setupAdvancedPrivacyProtection() {
+  const blocklist = loadBlocklist();
+  blockSet = new Set(blocklist); // module-level: shared with the nav gate
+  hardenSession(session.defaultSession);
+  // Enhanced IP protection
+  await cookieHandler.enhanceIpProtection(session.defaultSession);
 }
 
 app.whenReady().then(async () => {

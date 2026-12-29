@@ -1,7 +1,10 @@
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from .emailer import EmailRequest, send_email
-from .tor_control import start_tor, stop_tor, tor_status, new_identity
+from .tor_control import (
+    start_tor, stop_tor, tor_status, new_identity,
+    bridge_status, load_bridge_config, save_bridge_config,
+)
 import uvicorn
 
 app = FastAPI(title="Secure AI Browser Backend")
@@ -60,6 +63,21 @@ def tor_stop():
 def tor_newnym():
     ok = new_identity()
     return {"ok": ok}
+
+
+class BridgeConfig(BaseModel):
+    mode: str = "none"
+    bridges: list[str] = []
+
+
+@app.get("/tor/bridges")
+def tor_bridges_get():
+    return bridge_status() | {"config": load_bridge_config()}
+
+
+@app.post("/tor/bridges")
+def tor_bridges_set(cfg: BridgeConfig):
+    return save_bridge_config(cfg.mode, cfg.bridges)
 
 
 # Used by the app's security tests to verify outgoing request headers

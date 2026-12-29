@@ -36,6 +36,8 @@ export function createVaultApi({ dataDir }) {
   const db = new Low(adapter, { kv: {}, vault_entries: [], wallet_entries: [] });
 
   let unlockedKey = null;
+  let vaultLockTimer = null;
+  let vaultAutoLockMin = 10; // minutes; configurable via setAutoLockMinutes
   let walletKey = null;
   let walletLockTimer = null;
 
@@ -71,6 +73,7 @@ export function createVaultApi({ dataDir }) {
       const checkCipher = encryptJson({ ok: true }, key);
       await setKv('check', checkCipher);
       unlockedKey = key;
+      armVaultLock();
       return { ok: true, secretKey };
     },
 
@@ -85,12 +88,19 @@ export function createVaultApi({ dataDir }) {
         const res = decryptJson(check, key);
         if (res && res.ok) {
           unlockedKey = key;
+          armVaultLock();
           return { ok: true };
         }
       } catch (e) {
         return { ok: false, error: 'Invalid master password' };
       }
       return { ok: false, error: 'Unlock failed' };
+    },
+
+    setAutoLockMinutes: (min) => {
+      const m = Number(min);
+      if (m > 0 && m <= 1440) vaultAutoLockMin = m;
+      return { ok: true, minutes: vaultAutoLockMin };
     },
 
     addEntry: async (entry) => {
@@ -123,6 +133,7 @@ export function createVaultApi({ dataDir }) {
 
     lock: async () => {
       unlockedKey = null;
+      if (vaultLockTimer) clearTimeout(vaultLockTimer);
       return { ok: true };
     },
 
@@ -284,6 +295,11 @@ export function createVaultApi({ dataDir }) {
       return out;
     },
   };
+
+  function armVaultLock() {
+    if (vaultLockTimer) clearTimeout(vaultLockTimer);
+    vaultLockTimer = setTimeout(() => { unlockedKey = null; }, vaultAutoLockMin * 60 * 1000);
+  }
 
   function armWalletLock() {
     if (walletLockTimer) clearTimeout(walletLockTimer);
