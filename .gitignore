@@ -9,3 +9,4 @@ secure_vault.json
 __pycache__/
 *.pyc
 .electron-test/
+backend/votes.json

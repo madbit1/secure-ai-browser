@@ -138,12 +138,51 @@
         }
 
         .tab.pinned {
+            min-width: 0;
+            max-width: 44px;
+            padding: 6px 8px;
+            text-align: center;
             border-color: var(--accent);
         }
+
+        .tab.pinned .pin-btn, .tab.pinned .tab-close, .tab.pinned .tab-title { display: none; }
 
         .tab.pinned.active {
             box-shadow: 0 -2px 0 var(--success) inset;
         }
+
+        .tab-letter { font-weight: 700; color: var(--accent); text-transform: uppercase; }
+
+        .tab.dragging { opacity: 0.35; }
+
+        /* Safety sheet — slides in under the toolbar, resizes the view
+           instead of covering it */
+        #safetyPanel {
+            display: none;
+            position: fixed;
+            left: 0; right: 0; top: 140px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 14px 18px;
+            z-index: 900;
+            font-size: 13px;
+            color: var(--text);
+            max-height: 380px;
+            overflow-y: auto;
+        }
+
+        #safetyPanel.open { display: block; }
+        #safetyPanel h4 { margin: 0 0 8px; color: var(--accent); font-size: 14px; }
+        .safety-line { margin: 5px 0; line-height: 1.5; color: var(--text); }
+        .safety-chip { display:inline-block; padding:2px 10px; border-radius:10px; font-weight:600; margin-right:8px; }
+        .safety-chip.ok { background:#238636; color:#fff; }
+        .safety-chip.warn { background:#9e6a03; color:#fff; }
+        .safety-chip.bad { background:#da3633; color:#fff; }
+        .vote-btn { background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:5px 14px; cursor:pointer; color:var(--text); font-size:14px; }
+        .vote-btn:hover { border-color:var(--accent); }
+        .vote-btn.selected { border-color:var(--accent); background:var(--accent-dim); }
+        #whyCheck { cursor:pointer; color:var(--accent); font-size:12px; }
+        #whyCheckBody { display:none; margin-top:8px; color:var(--text-dim); line-height:1.6; font-size:12px; background:var(--bg); border-radius:8px; padding:10px; }
 
         .pin-btn {
             margin-right: 4px;
@@ -242,16 +281,16 @@
 </head>
 <body>
     <div id="toolbar">
-        <button data-tb="back" onclick="goBack()">←</button>
-        <button data-tb="forward" onclick="goForward()">→</button>
-        <button data-tb="reload" onclick="reload()">↻</button>
-        <button data-tb="home" onclick="goHome()">🏠</button>
+        <button data-tb="back" onclick="goBack()" title="Back">←</button>
+        <button data-tb="forward" onclick="goForward()" title="Forward">→</button>
+        <button data-tb="reload" onclick="reload()" title="Reload page">↻</button>
+        <button data-tb="home" onclick="goHome()" title="Home">🏠</button>
         <input id="urlInput" type="text" placeholder="Search or enter address" onkeypress="handleEnter(event)">
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
-        <button data-tb="go" onclick="navigate()">Go</button>
-        <button data-tb="bookmark" onclick="addBookmarkSimple()">📚 Bookmark</button>
-        <button data-tb="newtab" onclick="newTab()">+ Tab</button>
-        <span class="status">AI: <span id="aiStatus">Protected</span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span></span>
+        <button data-tb="go" onclick="navigate()" title="Navigate to address">Go</button>
+        <button data-tb="bookmark" onclick="addBookmarkSimple()" title="Bookmark this page">📚 Bookmark</button>
+        <button data-tb="newtab" onclick="newTab()" title="New tab">+ Tab</button>
+        <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
         <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍 Scan</button>
         <button data-tb="torcheck" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅 Check</button>
@@ -268,6 +307,31 @@
         <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
         <button onclick="showFavoritesManager()" style="margin-left: 10px;" title="Organize favorites">⚙️</button>
         <div id="favoritesList" style="display: contents;"></div>
+    </div>
+
+    <div id="safetyPanel">
+        <h4>🛡️ Site Safety — <span id="safetyHost">…</span>
+            <span id="safetyChip" class="safety-chip ok">Checking…</span>
+            <span style="float:right;cursor:pointer;color:var(--text-dim);" onclick="toggleSafetyPanel()">✕</span>
+        </h4>
+        <div id="safetyLines"></div>
+        <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+            <span style="color:var(--text-dim);">Do you feel safe on this site?</span>
+            <button class="vote-btn" id="voteSafe" onclick="castVote('safe')" title="I feel safe here">👍 Safe</button>
+            <button class="vote-btn" id="voteUnsafe" onclick="castVote('unsafe')" title="Something feels off here">👎 Not sure</button>
+            <span id="voteStatus" style="margin-left:10px;color:var(--text-dim);font-size:12px;"></span>
+        </div>
+        <div style="margin-top:8px;">
+            <span id="whyCheck" onclick="document.getElementById('whyCheckBody').style.display=document.getElementById('whyCheckBody').style.display==='none'?'block':'none'">Why do we check this? ▾</span>
+            <div id="whyCheckBody">
+                Browsers are the most common way devices get compromised: malicious sites can try to run harmful
+                scripts, imitate login pages to steal passwords, or quietly track you across the web. We check every
+                page for known-bad domains, suspicious scripts and fingerprinting attempts, plus an optional local AI
+                review — all before anything is shown to you as risky. <b>A green result isn't a guarantee</b> — it means
+                none of our checks found a problem. Always take care with passwords and payment details on sites you
+                don't know. The goal is to keep you informed, not alarmed.
+            </div>
+        </div>
     </div>
 
     <script>
@@ -391,26 +455,50 @@
             window.browserAPI.closeTab(index);
         }
         
-        // Update tabs display
+        // Update tabs display — draggable to reorder, pinned shrink to a letter
+        let dragTabIndex = null;
         function updateTabsDisplay(tabs) {
             currentTabs = tabs;
             const tabsContainer = document.getElementById('tabs');
             tabsContainer.innerHTML = '';
-            
+
             tabs.forEach(tab => {
                 const tabElement = document.createElement('div');
                 tabElement.className = 'tab' + (tab.active ? ' active' : '') + (tab.pinned ? ' pinned' : '');
+                tabElement.title = `${tab.title || 'New Tab'} — ${tab.url}${tab.pinned ? ' (right-click to unpin)' : ''}`;
                 tabElement.onclick = () => switchToTab(tab.index);
-                
+                if (tab.pinned) {
+                    tabElement.oncontextmenu = (e) => { e.preventDefault(); pinTab(tab.index, e); };
+                }
+
+                // drag-to-reorder
+                tabElement.draggable = true;
+                tabElement.ondragstart = (e) => {
+                    dragTabIndex = tab.index;
+                    e.dataTransfer.effectAllowed = 'move';
+                    tabElement.classList.add('dragging');
+                };
+                tabElement.ondragend = () => tabElement.classList.remove('dragging');
+                tabElement.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
+                tabElement.ondrop = (e) => {
+                    e.preventDefault();
+                    if (dragTabIndex !== null && dragTabIndex !== tab.index) {
+                        window.browserAPI.reorderTab(dragTabIndex, tab.index);
+                    }
+                    dragTabIndex = null;
+                };
+
                 const title = tab.title || 'New Tab';
                 const pinIcon = tab.pinned ? '📌' : '📍';
-                
-                tabElement.innerHTML = `
-                    <span class="pin-btn" onclick="pinTab(${tab.index}, event)" title="${tab.pinned ? 'Unpin' : 'Pin'} tab">${pinIcon}</span>
-                    ${title}
-                    <span class="tab-close" onclick="closeTab(${tab.index}, event)">×</span>
-                `;
-                
+                let letter = '•';
+                try { letter = new URL(tab.url).hostname.replace(/^www\./, '')[0] || '•'; } catch (e) {}
+
+                tabElement.innerHTML = tab.pinned
+                    ? `<span class="tab-letter">${escapeHtml(letter)}</span>`
+                    : `<span class="pin-btn" onclick="pinTab(${tab.index}, event)" title="Pin tab">${pinIcon}</span>
+                       <span class="tab-title">${escapeHtml(title)}</span>
+                       <span class="tab-close" onclick="closeTab(${tab.index}, event)" title="Close tab">×</span>`;
+
                 tabsContainer.appendChild(tabElement);
             });
         }
@@ -427,6 +515,11 @@
         window.browserAPI.onUrlChanged(url => {
             document.getElementById('urlInput').value = url;
             updateStarButton();
+            lastAnalysis = null;
+            const panel = document.getElementById('safetyPanel');
+            if (panel && panel.classList.contains('open')) {
+                renderSafetyPanel();
+            }
         });
         
         // Listen for threat analysis updates
@@ -509,7 +602,9 @@
         }
 
         // Live Tor status + always-visible current IP in the toolbar
+        let torActive = false;
         function updateTorStatus(enabled, ip) {
+            torActive = !!enabled;
             const el = document.getElementById('torStatus');
             const btn = document.getElementById('torToggleBtn');
             if (!el) return;
@@ -598,6 +693,93 @@
             showFavoriteNotification(ev.message || 'Security event');
         });
 
+        // --- Site safety sheet -------------------------------------------------
+        function currentHost() {
+            try { return new URL(document.getElementById('urlInput').value).hostname.toLowerCase(); }
+            catch (e) { return ''; }
+        }
+
+        async function toggleSafetyPanel() {
+            const panel = document.getElementById('safetyPanel');
+            const opening = !panel.classList.contains('open');
+            panel.classList.toggle('open', opening);
+            if (!opening) {
+                if (window.browserAPI.setChromeSheet) window.browserAPI.setChromeSheet(0);
+                return;
+            }
+            await renderSafetyPanel();
+            requestAnimationFrame(() => {
+                if (window.browserAPI.setChromeSheet) {
+                    window.browserAPI.setChromeSheet(Math.min(380, panel.offsetHeight));
+                }
+            });
+        }
+
+        async function renderSafetyPanel() {
+            const host = currentHost();
+            document.getElementById('safetyHost').textContent = host || 'this page';
+            const chip = document.getElementById('safetyChip');
+            const url = document.getElementById('urlInput').value;
+            const a = lastAnalysis;
+            const lines = [];
+
+            if (a && a.blocked) {
+                chip.className = 'safety-chip bad'; chip.textContent = 'Blocked';
+            } else if (a && ((a.threats && a.threats.length) || a.aiFlagged)) {
+                chip.className = 'safety-chip warn'; chip.textContent = 'Caution advised';
+            } else {
+                chip.className = 'safety-chip ok'; chip.textContent = 'Looking safe';
+            }
+
+            lines.push(/^https:/i.test(url)
+                ? '🔒 Encrypted connection — what you send here can\'t be read in transit'
+                : '⚠️ No encryption on this page — avoid typing passwords or card details');
+            lines.push(torActive
+                ? '🧅 Routed through Tor — this site cannot see your real IP address'
+                : '🌐 Direct connection — this site can see your IP address');
+
+            if (a && a.trusted) lines.push('✅ In your trust list — still scanned every visit');
+            if (a && a.aiFlagged) lines.push('🤖 Local AI flagged this page for review — see warnings below');
+
+            if (a && a.threats && a.threats.length) {
+                lines.push('<b>We noticed:</b>');
+                a.threats.slice(0, 5).forEach(t =>
+                    lines.push(`&nbsp;&nbsp;• <b>${escapeHtml(t.type)}</b> — ${escapeHtml(t.description || '')}`));
+                if (a.threats.length > 5) lines.push(`&nbsp;&nbsp;…and ${a.threats.length - 5} more`);
+            } else if (a) {
+                lines.push('✔️ Our checks found no known threats, suspicious scripts, or fingerprinting on this page');
+            } else {
+                lines.push('ℹ️ This page hasn\'t been scanned yet — checks run on every navigation');
+            }
+
+            document.getElementById('safetyLines').innerHTML =
+                lines.map(l => `<div class="safety-line">${l}</div>`).join('');
+            await refreshVoteStatus(host);
+        }
+
+        async function refreshVoteStatus(host) {
+            const el = document.getElementById('voteStatus');
+            const safeBtn = document.getElementById('voteSafe');
+            const unsafeBtn = document.getElementById('voteUnsafe');
+            if (!host || !window.browserAPI.voteGet) { el.textContent = ''; return; }
+            const v = await window.browserAPI.voteGet(host);
+            safeBtn.classList.toggle('selected', v.mine === 'safe');
+            unsafeBtn.classList.toggle('selected', v.mine === 'unsafe');
+            const total = (v.safe || 0) + (v.unsafe || 0);
+            el.textContent = total
+                ? `${v.mine ? 'You said: ' + (v.mine === 'safe' ? '👍 safe' : '👎 not sure') + ' · ' : ''}${total} rating${total > 1 ? 's' : ''} on this device`
+                : 'No ratings yet — yours is the first';
+        }
+
+        async function castVote(vote) {
+            const host = currentHost();
+            if (!host || !window.browserAPI.voteCast) return;
+            const v = await window.browserAPI.voteCast(host, vote);
+            if (v.error) { showFavoriteNotification('Could not record vote — backend offline'); return; }
+            showFavoriteNotification(vote === 'safe' ? '👍 Noted — you feel safe here' : '👎 Noted — we\'ll keep an eye on this site');
+            await refreshVoteStatus(host);
+        }
+
         // First-run: terms + privacy notice must be accepted before use
         (async function legalGate() {
             if (!window.browserAPI.legalStatus) return;
@@ -626,7 +808,10 @@
             document.getElementById('legalDecline').onclick = () => window.browserAPI.quitApp();
         })();
         
+        let lastAnalysis = null;
+
         function updateSecurityStatus(analysis) {
+            lastAnalysis = analysis;
             const aiStatus = document.getElementById('aiStatus');
             const protectionLevel = document.getElementById('protectionLevel');
             

@@ -115,6 +115,62 @@ def get_blocklist_hosts():
     return PlainTextResponse("\n".join(lines))
 
 
+# --- Site safety votes ---
+# Per-device votes on whether a site feels safe. Stored locally; the API
+# shape is host-ready so a real deployment could aggregate across users.
+_VOTES_PATH = _Path(__file__).parent / "votes.json"
+
+
+def _load_votes():
+    try:
+        return _json.loads(_VOTES_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_votes(data):
+    _VOTES_PATH.write_text(_json.dumps(data, indent=2), encoding="utf-8")
+
+
+class Vote(BaseModel):
+    vote: str  # "safe" | "unsafe"
+
+
+@app.get("/votes/{domain}")
+def get_votes(domain: str):
+    v = _load_votes().get(domain.lower(), {})
+    return {"domain": domain.lower(), "safe": v.get("safe", 0),
+            "unsafe": v.get("unsafe", 0), "mine": v.get("mine")}
+
+
+@app.post("/votes/{domain}")
+def cast_vote(domain: str, body: Vote):
+    domain = domain.lower()
+    vote = "safe" if body.vote == "safe" else "unsafe"
+    data = _load_votes()
+    entry = data.setdefault(domain, {"safe": 0, "unsafe": 0, "mine": None})
+    # Re-voting the same way is a no-op; changing a vote moves the tally
+    if entry.get("mine") != vote:
+        if entry.get("mine"):
+            entry[entry["mine"]] = max(0, entry.get(entry["mine"], 0) - 1)
+        entry[vote] = entry.get(vote, 0) + 1
+        entry["mine"] = vote
+        _save_votes(data)
+    return get_votes(domain)
+
+
+@app.delete("/votes/{domain}")
+def retract_vote(domain: str):
+    domain = domain.lower()
+    data = _load_votes()
+    entry = data.get(domain)
+    if entry and entry.get("mine"):
+        entry[entry["mine"]] = max(0, entry.get(entry["mine"], 0) - 1)
+        entry["mine"] = None
+        _save_votes(data)
+    return get_votes(domain)
+
+
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", host="127.0.0.1", port=5005, reload=False)
 

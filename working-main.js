@@ -144,15 +144,17 @@ function createWindow() {
 }
 
 let chromeOverlay = 0; // >0 while a chrome-level modal is open
+let chromeSheetHeight = 0; // safety sheet slides in under the toolbar
 
 function layoutActiveView() {
   if (activeTabIndex >= 0 && tabs[activeTabIndex] && mainWindow) {
     const bounds = mainWindow.getContentBounds();
+    const y = 140 + chromeSheetHeight;
     tabs[activeTabIndex].view.setBounds({
       x: 0,
-      y: 140,
+      y,
       width: bounds.width,
-      height: bounds.height - 140
+      height: Math.max(0, bounds.height - y)
     });
   }
 }
@@ -871,7 +873,7 @@ async function quickSecurityPass() {
   const issues = [];
   try {
     const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8'));
-    const count = Object.values(list.groups || {}).reduce((n, g) => n + (g.domains || []).length, 0);
+    const count = Object.values(list.lists || {}).flat().length;
     if (count === 0) issues.push('protection list empty');
   } catch (e) { issues.push('protection list unreadable'); }
   if (activeTabIndex >= 0 && tabs[activeTabIndex]) {
@@ -901,7 +903,7 @@ async function deepSecurityCheck() {
     const list = JSON.parse(raw);
     res.checks.blocklist = {
       hash: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16),
-      domains: Object.values(list.groups || {}).reduce((n, g) => n + (g.domains || []).length, 0)
+      domains: Object.values(list.lists || {}).flat().length
     };
   } catch (e) { res.checks.blocklist = { error: e.message }; }
   res.checks.extensions = { total: extensions.length, enabled: extensions.filter(x => x.enabled).length };
@@ -1142,6 +1144,46 @@ ipcMain.handle('legal:accept', () => {
 });
 
 ipcMain.handle('app:quit', () => { app.quit(); return true; });
+
+// --- Tab reordering + safety sheet ---
+ipcMain.handle('reorder-tab', (_e, { from, to }) => {
+  if (from < 0 || from >= tabs.length || to < 0 || to >= tabs.length || from === to) {
+    return { ok: false };
+  }
+  const activeView = tabs[activeTabIndex] && tabs[activeTabIndex].view;
+  const [moved] = tabs.splice(from, 1);
+  tabs.splice(to, 0, moved);
+  if (activeView) activeTabIndex = tabs.findIndex(t => t.view === activeView);
+  updateTabsList();
+  return { ok: true };
+});
+
+// A persistent info sheet under the toolbar (site safety panel) — unlike
+// chrome-overlay it resizes the view instead of hiding it.
+ipcMain.handle('chrome-sheet', (_e, px) => {
+  chromeSheetHeight = Math.max(0, Math.min(400, Number(px) || 0));
+  if (chromeOverlay === 0) layoutActiveView();
+  return chromeSheetHeight;
+});
+
+// --- Site safety votes (local backend, aggregation-ready API) ---
+ipcMain.handle('vote:get', async (_e, domain) => {
+  try {
+    const r = await axios.get(`${BACKEND_URL}/votes/${encodeURIComponent(domain)}`, { timeout: 4000 });
+    return r.data;
+  } catch (e) {
+    return { domain, safe: 0, unsafe: 0, mine: null, error: 'backend unreachable' };
+  }
+});
+
+ipcMain.handle('vote:cast', async (_e, { domain, vote }) => {
+  try {
+    const r = await axios.post(`${BACKEND_URL}/votes/${encodeURIComponent(domain)}`, { vote }, { timeout: 4000 });
+    return r.data;
+  } catch (e) {
+    return { error: 'backend unreachable' };
+  }
+});
 
 ipcMain.handle('run-security-test', async (e, testType) => {
   return await runSecurityTest(testType);
