@@ -274,6 +274,22 @@
 
         #favoritesBar.show { display: flex; }
 
+        #favDropdown {
+            position: fixed; top: 110px; left: 60px; z-index: 10000;
+            background: var(--bg); border: 1px solid var(--border);
+            border-radius: 10px; padding: 10px; min-width: 340px; max-width: 480px;
+            max-height: 60vh; overflow-y: auto;
+            box-shadow: 0 10px 30px rgba(0,0,0,.45); display: none;
+        }
+        #favDropdown.open { display: block; }
+        .favdd-folder { color: var(--accent, #58a6ff); font-size: 12px; font-weight: 600; margin: 10px 4px 4px; }
+        .favdd-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; }
+        .favdd-row:hover { background: var(--border); }
+        .favdd-row a { flex: 1; min-width: 0; color: var(--text); text-decoration: none; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .favdd-row .del { color: #f85149; background: none; border: none; cursor: pointer; font-size: 14px; padding: 2px 6px; border-radius: 4px; }
+        .favdd-row .del:hover { background: rgba(248,81,73,.15); }
+        #favAllBtn { background: var(--surface-2, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+
         .fav-item {
             background: var(--surface-2);
             border: 1px solid var(--border);
@@ -346,10 +362,12 @@
 
     <div id="favoritesBar">
         <button id="addFavBtn" onclick="addCurrentToFavorites()">+ Add</button>
+        <button id="favAllBtn" onclick="toggleFavDropdown()" title="All favorites — open, edit or delete">▾ All</button>
         <input type="text" id="favoritesSearch" placeholder="Search favorites (Ctrl+F)..." style="display: none; margin-left: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; width: 200px; background: var(--bg); color: var(--text);">
         <button onclick="showFavoritesManager()" style="margin-left: 10px;" title="Organize favorites">⚙️</button>
         <div id="favoritesList" style="display: contents;"></div>
     </div>
+    <div id="favDropdown"></div>
 
     <div id="safetyPanel">
         <h4>🛡️ Site Safety — <span id="safetyHost">…</span>
@@ -1152,6 +1170,69 @@
             }
         }
         
+        // "▾ All" dropdown: every favorite in a scrollable panel — open or
+        // quick-delete without digging through Settings.
+        function toggleFavDropdown() {
+            const dd = document.getElementById('favDropdown');
+            if (dd.classList.contains('open')) { dd.classList.remove('open'); return; }
+            const bar = document.getElementById('favoritesBar').getBoundingClientRect();
+            dd.style.top = (bar.bottom + 4) + 'px';
+            dd.innerHTML = '';
+            if (!favorites.length) {
+                dd.innerHTML = '<div style="color:var(--text-dim);padding:8px;font-size:13px;">No favorites yet</div>';
+            } else {
+                const folders = {};
+                favorites.forEach(f => (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f));
+                Object.keys(folders).sort().forEach(name => {
+                    const h = document.createElement('div');
+                    h.className = 'favdd-folder';
+                    h.textContent = `${name} (${folders[name].length})`;
+                    dd.appendChild(h);
+                    folders[name].forEach(fav => {
+                        const row = document.createElement('div');
+                        row.className = 'favdd-row';
+                        const a = document.createElement('a');
+                        a.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
+                        a.textContent = fav.title || fav.url;
+                        a.title = fav.url;
+                        a.onclick = e => {
+                            e.preventDefault();
+                            dd.classList.remove('open');
+                            if (/^https?:/i.test(fav.url)) {
+                                fav.visitCount = (fav.visitCount || 0) + 1;
+                                saveFavorites();
+                                window.browserAPI.navigate(fav.url);
+                            }
+                        };
+                        const del = document.createElement('button');
+                        del.className = 'del';
+                        del.textContent = '×';
+                        del.title = 'Delete';
+                        del.onclick = e => {
+                            e.stopPropagation();
+                            markFavDeleted(fav.url);
+                            favorites.splice(favorites.indexOf(fav), 1);
+                            saveFavorites();
+                            updateFavoritesList();
+                            dd.classList.remove('open');
+                            toggleFavDropdown(); // rebuild
+                            showFavoriteNotification(`Removed "${fav.title}"`);
+                        };
+                        row.appendChild(a);
+                        row.appendChild(del);
+                        dd.appendChild(row);
+                    });
+                });
+            }
+            dd.classList.add('open');
+            setTimeout(() => document.addEventListener('click', function close(e) {
+                if (!dd.contains(e.target) && e.target.id !== 'favAllBtn') {
+                    dd.classList.remove('open');
+                    document.removeEventListener('click', close);
+                }
+            }), 0);
+        }
+
         function showFavoriteNotification(message) {
             const notification = document.createElement('div');
             notification.style.cssText = `
@@ -1252,7 +1333,9 @@
                 folders[folderName].forEach((fav, index) => {
                     const favElement = document.createElement('a');
                     favElement.className = 'fav-item';
-                    favElement.href = '#';
+                    // Marker scheme: the main-process context menu recognizes
+                    // it and shows Open/Delete — DOM contextmenu is unreliable.
+                    favElement.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
                     favElement.innerHTML = `
                         <span class="fav-title">${fav.title}</span>
                         ${fav.tags && fav.tags.length ? `<span class="fav-tags">${fav.tags.map(tag => `#${tag}`).join(' ')}</span>` : ''}
@@ -1260,15 +1343,14 @@
                     favElement.title = `${fav.url}\nFolder: ${fav.folder || 'General'}\nAdded: ${new Date(fav.dateAdded).toLocaleDateString()}\nVisits: ${fav.visitCount || 0}${fav.tags && fav.tags.length ? '\nTags: ' + fav.tags.join(', ') : ''}`;
                     favElement.onclick = (e) => {
                         e.preventDefault();
+                        if (!/^https?:/i.test(fav.url)) {
+                            showFavoriteNotification('Not a web link: ' + (fav.url || fav.title));
+                            return;
+                        }
                         // Increment visit count
                         fav.visitCount = (fav.visitCount || 0) + 1;
                         saveFavorites();
                         window.browserAPI.navigate(fav.url);
-                    };
-                    favElement.oncontextmenu = (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        showFavContextMenu(e.clientX, e.clientY, fav);
                     };
 
                     // Add delete button
@@ -1292,39 +1374,6 @@
                 });
             });
             
-            // Right-click menu for favorites-bar items
-            function showFavContextMenu(x, y, fav) {
-                const old = document.getElementById('favContextMenu');
-                if (old) old.remove();
-                const menu = document.createElement('div');
-                menu.id = 'favContextMenu';
-                menu.style.cssText = 'position:fixed;z-index:10001;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px;min-width:170px;box-shadow:0 8px 24px rgba(0,0,0,.4);left:' + x + 'px;top:' + y + 'px;';
-                const item = (label, color, fn) => {
-                    const b = document.createElement('button');
-                    b.textContent = label;
-                    b.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:none;color:' + color + ';padding:7px 10px;border-radius:5px;cursor:pointer;font-size:13px;';
-                    b.onmouseover = () => b.style.background = 'var(--border)';
-                    b.onmouseout = () => b.style.background = 'none';
-                    b.onclick = () => { menu.remove(); fn(); };
-                    return b;
-                };
-                menu.appendChild(item('Open in new tab', 'var(--text)', () => {
-                    window.browserAPI.createTab(fav.url);
-                }));
-                menu.appendChild(item('Delete', '#ff6666', () => {
-                    const i = favorites.findIndex(f => f.url === fav.url);
-                    if (i > -1) {
-                        markFavDeleted(fav.url);
-                        favorites.splice(i, 1);
-                        saveFavorites();
-                        updateFavoritesList();
-                        showFavoriteNotification(`Removed "${fav.title}"`);
-                    }
-                }));
-                document.body.appendChild(menu);
-                setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
-            }
-
             // Add organize button
             if (favorites.length > 0) {
                 const organizeBtn = document.createElement('button');
@@ -1370,6 +1419,21 @@
         
         function saveFavorites() {
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+        }
+
+        // Native context menu (main process) sends delete for a favorite
+        if (window.browserAPI && window.browserAPI.onFavDelete) {
+            window.browserAPI.onFavDelete(url => {
+                const i = favorites.findIndex(f => f.url === url);
+                if (i > -1) {
+                    markFavDeleted(url);
+                    const title = favorites[i].title;
+                    favorites.splice(i, 1);
+                    saveFavorites();
+                    updateFavoritesList();
+                    showFavoriteNotification(`Removed "${title}"`);
+                }
+            });
         }
 
         // Tombstones: URLs deleted here so browser sync/import doesn't

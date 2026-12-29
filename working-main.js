@@ -94,6 +94,19 @@ function attachInputHandlers(wc) {
 
   wc.on('context-menu', (_e, params) => {
     if (!appSettings.contextMenu) return;
+    // Favorites-bar items carry a favitem:// marker so the native menu can
+    // offer real actions — DOM contextmenu handlers can't be relied on here.
+    if (params.linkURL && params.linkURL.startsWith('favitem://')) {
+      let favUrl = '';
+      try { favUrl = decodeURIComponent(params.linkURL.slice('favitem://'.length)); } catch (e) { return; }
+      const menu = new Menu();
+      menu.append(new MenuItem({ label: 'Open in new tab', click: () => createTab(favUrl) }));
+      menu.append(new MenuItem({ label: 'Copy link', click: () => require('electron').clipboard.writeText(favUrl) }));
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({ label: 'Delete favorite', click: () => wc.send('fav:delete', favUrl) }));
+      menu.popup({ window: wc });
+      return;
+    }
     const menu = new Menu();
     if (params.isEditable) {
       menu.append(new MenuItem({ label: 'Cut', role: 'cut', enabled: params.editFlags.canCut }));

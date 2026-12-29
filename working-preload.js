@@ -30,6 +30,7 @@ const browserAPI = {
   torSetAutoRotate: (enabled, intervalSec) =>
     ipcRenderer.invoke('tor-auto-rotate', { enabled, intervalSec }),
   torAutoRotateStatus: () => ipcRenderer.invoke('tor-auto-rotate-status'),
+  onFavDelete: (callback) => ipcRenderer.on('fav:delete', (e, url) => callback(url)),
   onTorStatusChanged: (callback) => ipcRenderer.on('tor-status-changed', (e, s) => callback(s)),
   onTorKillSwitch: (callback) => ipcRenderer.on('tor-kill-switch', (e, s) => callback(s)),
 
