@@ -159,11 +159,13 @@ function createTab(url = 'https://google.com') {
   mainWindow.setBrowserView(view);
   layoutActiveView();
   
-  // Handle settings page specially
-  if (url === 'secure://settings') {
-    view.webContents.loadFile('settings.html');
+  // Handle settings page specially (supports deep-links like
+  // secure://settings#favorites to open a specific section)
+  if (url.startsWith('secure://settings')) {
+    const hash = url.includes('#') ? url.split('#')[1] : '';
+    view.webContents.loadFile('settings.html', hash ? { hash } : {});
     tabs[activeTabIndex].title = 'Settings';
-    tabs[activeTabIndex].url = 'secure://settings';
+    tabs[activeTabIndex].url = url;
     updateTabsList();
   } else {
     view.webContents.loadURL(url);

@@ -416,6 +416,7 @@
         applyToolbarConfig();
         window.addEventListener('storage', e => {
             if (e.key === 'browser-toolbar') applyToolbarConfig();
+            if (e.key === 'browser-favorites') { loadFavorites(); updateStarButton(); }
         });
 
         async function toggleTor() {
@@ -866,39 +867,9 @@
             }
         }
         
-        function removeFavorite(url) {
-            favorites = favorites.filter(f => f.url !== url);
-            saveFavorites();
-            updateFavoritesList();
-            updateStarButton();
-            document.querySelectorAll(`[data-fav-url="${CSS.escape(url)}"]`).forEach(n => n.remove());
-        }
-
+        // Favorites management lives in the Settings tab
         function showFavoritesManager() {
-            // Group favorites by folder
-            const folders = {};
-            favorites.forEach(fav => {
-                const folder = fav.folder || 'General';
-                if (!folders[folder]) folders[folder] = [];
-                folders[folder].push(fav);
-            });
-
-            let body = '';
-            if (favorites.length === 0) {
-                body = '<i>No favorites yet — click ☆ or 📚 Bookmark on a page.</i>';
-            } else {
-                Object.keys(folders).sort().forEach(folder => {
-                    body += `<h4 style="margin:14px 0 6px 0;color:var(--accent,#58a6ff)">${escapeHtml(folder)} (${folders[folder].length})</h4>`;
-                    folders[folder].forEach(fav => {
-                        body += `<div data-fav-url="${escapeHtml(fav.url)}" style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;border:1px solid var(--border,#30363d);border-radius:6px;">` +
-                            `<div style="flex:1;min-width:0;"><b>${escapeHtml(fav.title)}</b><br><small style="color:var(--text-dim,#8b949e)">${escapeHtml(fav.url)}</small></div>` +
-                            `<button onclick="window.browserAPI.navigate('${escapeHtml(fav.url).replace(/'/g, "\\'")}');topmostDialog(this).remove();" style="padding:4px 10px;background:var(--accent-dim,#1f6feb);color:#fff;border:none;border-radius:4px;cursor:pointer;">Open</button>` +
-                            `<button onclick="removeFavorite('${escapeHtml(fav.url).replace(/'/g, "\\'")}')" style="padding:4px 10px;background:#f85149;color:#fff;border:none;border-radius:4px;cursor:pointer;">Delete</button>` +
-                            `</div>`;
-                    });
-                });
-            }
-            showModal('⭐ Favorites Manager', body, [{ label: 'Close', primary: true }]);
+            window.browserAPI.createTab('secure://settings#favorites');
         }
         
         function toggleFavoritesBar() {

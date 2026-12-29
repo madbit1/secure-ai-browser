@@ -514,6 +514,16 @@
                         </div>
                         <div class="toggle" onclick="toggleSetting(this, 'syncBookmarks')"></div>
                     </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <div>
+                                <div class="setting-label">Manage Favorites</div>
+                                <div class="setting-description">Open or remove saved favorites</div>
+                            </div>
+                            <span id="favCount" class="setting-description"></span>
+                        </div>
+                        <div id="favManageList" style="margin-top: 10px; max-height: 400px; overflow-y: auto;"></div>
+                    </div>
                 </div>
             </div>
             
@@ -573,14 +583,64 @@
     </div>
 
     <script>
-        function showSection(sectionId) {
+        function showSection(sectionId, el) {
             // Hide all sections
             document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
             document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-            
+
             // Show selected section
-            document.getElementById(sectionId).classList.add('active');
-            event.target.classList.add('active');
+            const section = document.getElementById(sectionId);
+            if (!section) return;
+            section.classList.add('active');
+            const nav = el || (typeof event !== 'undefined' && event.target) ||
+                [...document.querySelectorAll('.nav-item')].find(n => (n.getAttribute('onclick') || '').includes(`'${sectionId}'`));
+            if (nav) nav.classList.add('active');
+            if (sectionId === 'favorites') renderFavoritesList();
+        }
+
+        // Deep links: secure://settings#section
+        if (location.hash) showSection(location.hash.slice(1));
+
+        // Favorite management inside the settings page
+        function getFavorites() {
+            try { return JSON.parse(localStorage.getItem('browser-favorites') || '[]'); } catch (e) { return []; }
+        }
+
+        function renderFavoritesList() {
+            const container = document.getElementById('favManageList');
+            const counter = document.getElementById('favCount');
+            if (!container) return;
+            const favs = getFavorites();
+            if (counter) counter.textContent = favs.length + ' saved';
+            if (favs.length === 0) {
+                container.innerHTML = '<i style="color:var(--text-dim)">No favorites yet — use ☆ or 📚 Bookmark in the browser.</i>';
+                return;
+            }
+            const folders = {};
+            favs.forEach(f => { (folders[f.folder || 'General'] = folders[f.folder || 'General'] || []).push(f); });
+            let html = '';
+            Object.keys(folders).sort().forEach(folder => {
+                html += `<h4 style="margin:12px 0 6px 0;color:var(--accent);font-size:13px;">${escapeHtml(folder)} (${folders[folder].length})</h4>`;
+                folders[folder].forEach(f => {
+                    html += `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
+                        `<div style="flex:1;min-width:0;"><b style="font-size:13px;">${escapeHtml(f.title)}</b><br><small style="color:var(--text-dim);word-break:break-all;">${escapeHtml(f.url)}</small></div>` +
+                        `<button class="btn" style="padding:4px 10px;" onclick="openFavorite('${escapeHtml(f.url).replace(/'/g, "\\'")}')">Open</button>` +
+                        `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="deleteFavorite('${escapeHtml(f.url).replace(/'/g, "\\'")}')">Delete</button>` +
+                        `</div>`;
+                });
+            });
+            container.innerHTML = html;
+        }
+
+        function openFavorite(url) {
+            if (window.browserAPI && window.browserAPI.navigate) window.browserAPI.navigate(url);
+        }
+
+        function deleteFavorite(url) {
+            const favs = getFavorites().filter(f => f.url !== url);
+            localStorage.setItem('browser-favorites', JSON.stringify(favs));
+            renderFavoritesList();
+            showNotification('Favorite deleted', 'info');
         }
         
         function toggleSetting(toggle, setting) {
@@ -1252,6 +1312,7 @@
 
                         if (imported > 0) {
                             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+                            renderFavoritesList();
                             showNotification(`Imported ${imported} bookmarks`, 'success');
                         } else {
                             showNotification('No new bookmarks found in file', 'info');
@@ -1325,6 +1386,7 @@
                 }
             }
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
+            renderFavoritesList();
             uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported} already existed).`);
         }
 
