@@ -1264,7 +1264,12 @@
                         saveFavorites();
                         window.browserAPI.navigate(fav.url);
                     };
-                    
+                    favElement.oncontextmenu = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        showFavContextMenu(e.clientX, e.clientY, fav);
+                    };
+
                     // Add delete button
                     const deleteBtn = document.createElement('span');
                     deleteBtn.innerHTML = ' ×';
@@ -1285,6 +1290,38 @@
                 });
             });
             
+            // Right-click menu for favorites-bar items
+            function showFavContextMenu(x, y, fav) {
+                const old = document.getElementById('favContextMenu');
+                if (old) old.remove();
+                const menu = document.createElement('div');
+                menu.id = 'favContextMenu';
+                menu.style.cssText = 'position:fixed;z-index:10001;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px;min-width:170px;box-shadow:0 8px 24px rgba(0,0,0,.4);left:' + x + 'px;top:' + y + 'px;';
+                const item = (label, color, fn) => {
+                    const b = document.createElement('button');
+                    b.textContent = label;
+                    b.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:none;color:' + color + ';padding:7px 10px;border-radius:5px;cursor:pointer;font-size:13px;';
+                    b.onmouseover = () => b.style.background = 'var(--border)';
+                    b.onmouseout = () => b.style.background = 'none';
+                    b.onclick = () => { menu.remove(); fn(); };
+                    return b;
+                };
+                menu.appendChild(item('Open in new tab', 'var(--text)', () => {
+                    window.browserAPI.createTab(fav.url);
+                }));
+                menu.appendChild(item('Delete', '#ff6666', () => {
+                    const i = favorites.findIndex(f => f.url === fav.url);
+                    if (i > -1) {
+                        favorites.splice(i, 1);
+                        saveFavorites();
+                        updateFavoritesList();
+                        showFavoriteNotification(`Removed "${fav.title}"`);
+                    }
+                }));
+                document.body.appendChild(menu);
+                setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
+            }
+
             // Add organize button
             if (favorites.length > 0) {
                 const organizeBtn = document.createElement('button');

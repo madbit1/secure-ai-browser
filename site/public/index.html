@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Secure AI Browser — Private browsing with real verification | Stylish Future Technologies</title>
+<meta name="description" content="An open-source privacy browser: Tor routing with a fail-closed kill switch, HTTPS-Only, a 200k+ domain blocklist, fingerprinting countermeasures, per-tab containers and an encrypted local vault. No telemetry.">
+<meta property="og:title" content="Secure AI Browser — Private browsing with real verification">
+<meta property="og:description" content="Tor routing, kill switch, blocklists, containers and an encrypted vault — open source, no telemetry.">
+<meta name="theme-color" content="#0d1117">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2358a6ff' d='M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11V12z'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --dim:#8b949e; --accent:#58a6ff; --green:#3fb950; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .wrap { max-width:960px; margin:0 auto; padding:0 24px; }
+  header { padding:64px 0 40px; text-align:center; }
+  .logo { width:72px; height:72px; margin-bottom:20px; }
+  h1 { font-size:2.6rem; margin-bottom:12px; }
+  .tagline { color:var(--dim); font-size:1.15rem; max-width:640px; margin:0 auto 28px; }
+  .cta { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:12px 26px; border-radius:8px; font-weight:600; text-decoration:none; font-size:1rem; }
+  .btn-primary { background:var(--accent); color:#0d1117; }
+  .btn-ghost { border:1px solid var(--border); color:var(--text); }
+  section { padding:36px 0; }
+  h2 { font-size:1.5rem; margin-bottom:18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:20px; }
+  .card h3 { font-size:1.05rem; margin-bottom:8px; }
+  .card p { color:var(--dim); font-size:.93rem; }
+  .note { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--green); border-radius:8px; padding:16px 20px; color:var(--dim); font-size:.93rem; }
+  .note b { color:var(--text); }
+  ul.facts { list-style:none; }
+  ul.facts li { padding:8px 0; border-bottom:1px solid var(--border); color:var(--dim); font-size:.95rem; }
+  ul.facts li:last-child { border:none; }
+  ul.facts b { color:var(--text); }
+  footer { border-top:1px solid var(--border); padding:28px 0 44px; text-align:center; color:var(--dim); font-size:.88rem; }
+  footer a { color:var(--accent); text-decoration:none; }
+  code { background:#0d1117; border:1px solid var(--border); border-radius:5px; padding:1px 7px; font-size:.88em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#58a6ff" d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11V12z"/></svg>
+    <h1>Secure AI Browser</h1>
+    <p class="tagline">A privacy-first desktop browser where protection is verifiable — not promised. Tor routing, a fail-closed kill switch, and local-only AI. No telemetry, no accounts, no cloud.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/madbit1/secure-ai-browser/releases">Download for Windows</a>
+      <a class="btn btn-ghost" href="https://github.com/madbit1/secure-ai-browser">Source code on GitHub</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>What it does</h2>
+    <div class="grid">
+      <div class="card"><h3>🧅 Tor with a kill switch</h3><p>Optional routing through Tor (Snowflake &amp; obfs4 bridges for censored networks). If the Tor path can't be re-verified every 15 seconds, traffic stops rather than leaking your real IP.</p></div>
+      <div class="card"><h3>🚫 Blocklist before navigation</h3><p>230k+ domains from EasyList, EasyPrivacy and a threat-intel feed are checked <b>before</b> a page loads — trackers, ads and known-malicious hosts never get a request.</p></div>
+      <div class="card"><h3>🔒 HTTPS-Only</h3><p>Every navigation and subresource upgrades to HTTPS before loading. Localhost and .onion exempt — hidden services are end-to-end encrypted already.</p></div>
+      <div class="card"><h3>🧬 Fingerprint shielding</h3><p>Canvas, WebGL, fonts, timezone and hardware vectors are normalized per-session so pages can't build a stable profile of you.</p></div>
+      <div class="card"><h3>📦 Per-tab containers</h3><p>Personal, Work, Banking, Shopping or throwaway Temporary — isolated cookies and storage per tab, Firefox-style.</p></div>
+      <div class="card"><h3>🔐 Encrypted vault</h3><p>Passwords and cards in an AES-256-GCM local vault, auto-locking on inactivity. Logins fill only when you click — never silently.</p></div>
+      <div class="card"><h3>🤖 Local-only AI</h3><p>Optional page threat analysis runs on your machine via Ollama. Nothing is sent to cloud AI services — ever.</p></div>
+      <div class="card"><h3>📖 Reader mode &amp; more</h3><p>Reader mode, per-site safety voting, session restore, Chrome-extension (MV3) support, and a full searchable in-app guide.</p></div>
+      <div class="card"><h3>🧩 Bring your extensions</h3><p>Load any unpacked Manifest V3 extension — GitHub checkouts of open-source extensions work out of the box.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The honest bit</h2>
+    <div class="note">
+      <b>No telemetry.</b> The browser makes no analytics calls and has no accounts. The only outbound connections it makes are Tor verification endpoints (<code>check.torproject.org</code>, <code>api.ipify.org</code>, <code>ip-api.com</code>) and your own local services (the bundled backend and Ollama, if installed). That's in the <a style="color:var(--accent)" href="https://github.com/madbit1/secure-ai-browser/blob/main/WHITEPAPER.md">whitepaper</a>, and you can verify it in the source.
+      <br><br>
+      <b>A green check means "nothing detected" — not "guaranteed safe".</b> Defense in depth reduces risk; it doesn't eliminate it.
+    </div>
+  </section>
+
+  <section>
+    <h2>Facts</h2>
+    <ul class="facts">
+      <li><b>Engine:</b> Chromium (Electron 31), sandboxed renderers</li>
+      <li><b>License:</b> MIT — audit everything at <a style="color:var(--accent)" href="https://github.com/madbit1/secure-ai-browser">github.com/madbit1/secure-ai-browser</a></li>
+      <li><b>Platform:</b> Windows 10/11 (installer on the Releases page)</li>
+      <li><b>Installs:</b> per-user, no admin rights required</li>
+      <li><b>Network:</b> direct, or Tor via bundled tor.exe + pluggable transports</li>
+      <li><b>AI:</b> optional, local-only via Ollama — fully functional without it</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p><b>Secure AI Browser</b> — developed by <b>Stylish Future Technologies</b></p>
+    <p style="margin-top:6px"><a href="https://github.com/madbit1/secure-ai-browser">GitHub</a> · <a href="https://github.com/madbit1/secure-ai-browser/releases">Releases</a> · <a href="https://github.com/madbit1/secure-ai-browser/blob/main/WHITEPAPER.md">Whitepaper</a></p>
+    <p style="margin-top:14px">Code signing for releases is provided by the <a href="https://signpath.org">SignPath Foundation</a>.</p>
+  </footer>
+</div>
+</body>
+</html>
