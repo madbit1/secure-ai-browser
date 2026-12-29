@@ -128,10 +128,38 @@ const trustListPath = () => path.join(app.getPath('userData'), 'trust_list.json'
 let trustedHosts = new Set();
 let blockSet = new Set(); // populated from plugin_list.json at session setup
 
+// The merged feeds occasionally swallow entire platform/CDN apex domains
+// (google.com, github.com, workers.dev, gstatic.com…). Blocking those
+// breaks half the web — logins, reCAPTCHA, CDNs, our own deployed sites.
+// When the matching suffix is one of these apexes it is skipped; deeper,
+// more specific entries (e.g. ads.example.com) still enforce.
+const BLOCKLIST_APEX_ALLOW = new Set([
+  'google.com', 'google.co.uk', 'google.de', 'google.fr', 'google.ca', 'google.com.au',
+  'googleapis.com', 'gstatic.com', 'googlevideo.com', 'recaptcha.net', 'youtube.com',
+  'github.com', 'github.io', 'githubusercontent.com', 'gitlab.com', 'bitbucket.org',
+  'microsoft.com', 'bing.com', 'live.com', 'outlook.com', 'office.com', 'office365.com',
+  'azure.com', 'msn.com', 'apple.com', 'amazon.com', 'amazon.co.uk', 'amazonaws.com',
+  'facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'linkedin.com',
+  'reddit.com', 'wikipedia.org', 'wikimedia.org', 'netflix.com', 'paypal.com',
+  'ebay.com', 'ebay.co.uk', 'cloudflare.com', 'openai.com', 'anthropic.com',
+  'stackoverflow.com', 'stackexchange.com', 'wordpress.com', 'tumblr.com',
+  'pinterest.com', 'tiktok.com', 'twitch.tv', 'discord.com', 'discord.gg',
+  'telegram.org', 'whatsapp.com', 'signal.org', 'dropbox.com', 'adobe.com',
+  'mozilla.org', 'chromium.org', 'archive.org', 'spotify.com', 'zoom.us',
+  'slack.com', 'notion.so', 'canva.com', 'figma.com', 'booking.com',
+  'airbnb.com', 'uber.com', 'vercel.app', 'netlify.app', 'herokuapp.com',
+  'workers.dev', 'pages.dev', 'web.app', 'firebaseapp.com', 'duckduckgo.com',
+  'yahoo.com', 'aol.com', 'bbc.co.uk', 'gov.uk', 'nhs.uk', 'python.org',
+  'nodejs.org', 'npmjs.com', 'docker.com', 'sourceforge.net', 'signpath.org',
+  'signpath.io', 'torproject.org', 'eff.org', 'proton.me', 'protonmail.com'
+]);
+
 function blocklistHas(hostname) {
   const parts = String(hostname || '').split('.');
   for (let i = 0; i < parts.length - 1; i++) {
-    if (blockSet.has(parts.slice(i).join('.'))) return true;
+    const suffix = parts.slice(i).join('.');
+    if (BLOCKLIST_APEX_ALLOW.has(suffix)) continue;
+    if (blockSet.has(suffix)) return true;
   }
   return false;
 }
