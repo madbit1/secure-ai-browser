@@ -597,6 +597,34 @@
         window.browserAPI.onSecEvent && window.browserAPI.onSecEvent((ev) => {
             showFavoriteNotification(ev.message || 'Security event');
         });
+
+        // First-run: terms + privacy notice must be accepted before use
+        (async function legalGate() {
+            if (!window.browserAPI.legalStatus) return;
+            const st = await window.browserAPI.legalStatus();
+            if (st.accepted) return;
+            const text = await window.browserAPI.legalText();
+            if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(true);
+            const overlay = document.createElement('div');
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0d1117;display:flex;align-items:center;justify-content:center;';
+            overlay.innerHTML = `
+                <div style="max-width:640px;width:90%;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:28px;">
+                    <h2 style="margin:0 0 6px;color:#58a6ff;">Secure AI Browser — Terms & Privacy</h2>
+                    <div style="color:#8b949e;font-size:12px;margin-bottom:14px;">Please read and accept to continue</div>
+                    <div style="max-height:50vh;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:14px;color:#c9d1d9;font:12px/1.7 monospace;white-space:pre-wrap;">${String(text).replace(/</g,'&lt;')}</div>
+                    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+                        <button id="legalDecline" style="padding:9px 18px;border-radius:6px;border:1px solid #30363d;background:#21262d;color:#c9d1d9;cursor:pointer;">Decline &amp; Quit</button>
+                        <button id="legalAccept" style="padding:9px 18px;border-radius:6px;border:none;background:#238636;color:#fff;font-weight:600;cursor:pointer;">I Accept</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(overlay);
+            document.getElementById('legalAccept').onclick = async () => {
+                await window.browserAPI.legalAccept();
+                overlay.remove();
+                if (window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(false);
+            };
+            document.getElementById('legalDecline').onclick = () => window.browserAPI.quitApp();
+        })();
         
         function updateSecurityStatus(analysis) {
             const aiStatus = document.getElementById('aiStatus');

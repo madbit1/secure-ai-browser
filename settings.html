@@ -240,6 +240,7 @@
             <div class="nav-item" onclick="showSection('security')">🛡️ Security</div>
             <div class="nav-item" onclick="showSection('tor')">🧅 Tor</div>
             <div class="nav-item" onclick="showSection('ai')">🤖 AI Protection</div>
+            <div class="nav-item" onclick="showSection('legal')">⚖️ Legal &amp; Privacy</div>
             <div class="nav-item" onclick="showSection('vault')">🔐 Password Vault</div>
             <div class="nav-item" onclick="showSection('wallet')">💳 Card Wallet</div>
             <div class="nav-item" onclick="showSection('favorites')">⭐ Favorites</div>
@@ -453,34 +454,68 @@
             <!-- AI Protection -->
             <div id="ai" class="section">
                 <div class="setting-group">
-                    <h3>🤖 AI Security Agent</h3>
+                    <h3>🤖 Local AI Security (Ollama)</h3>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">AI Protection Status</div>
-                            <div class="setting-description">Current AI security status</div>
+                            <div class="setting-label">AI Engine Status</div>
+                            <div class="setting-description">Ollama runs the model 100% locally — page content never leaves this device</div>
                         </div>
-                        <span class="status-indicator status-protected" id="aiStatus">Protected</span>
+                        <span class="status-indicator status-disconnected" id="aiEngineStatus">Checking…</span>
                     </div>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Enable AI Protection</div>
-                            <div class="setting-description">Use AI to detect and block threats</div>
+                            <div class="setting-label">Enable AI Verdicts</div>
+                            <div class="setting-description">Let the local model review pages after the heuristic gate and escalate suspicious ones</div>
                         </div>
-                        <div class="toggle active" onclick="toggleSetting(this, 'aiProtection')"></div>
+                        <div class="toggle active" onclick="toggleAIProtection(this)"></div>
                     </div>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Learning Mode</div>
-                            <div class="setting-description">Allow AI to learn from your browsing patterns</div>
+                            <div class="setting-label">Model</div>
+                            <div class="setting-description" id="aiModelDesc">Default: llama3.2:1b — small, fast, classification-grade</div>
                         </div>
-                        <div class="toggle active" onclick="toggleSetting(this, 'aiLearning')"></div>
+                        <select id="aiModelSelect" onchange="setAIModel(this.value)" style="background:var(--card-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px;"></select>
                     </div>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Scan All Pages</div>
-                            <div class="setting-description">Automatically scan each page for vulnerabilities</div>
+                            <div class="setting-label">Install / Setup AI</div>
+                            <div class="setting-description">Downloads Ollama (~700MB) + the model (~1.3GB) via winget. One-time, requires your consent — see Legal &amp; Privacy.</div>
                         </div>
-                        <button class="btn" onclick="runAIScan()">Run AI Scan</button>
+                        <button class="btn success" onclick="installAI()">Install AI</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Test AI</div>
+                            <div class="setting-description">Classify a known-safe page to confirm the pipeline</div>
+                        </div>
+                        <button class="btn" onclick="testAI()">Run Test</button>
+                    </div>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div>
+                            <div class="setting-label">How it works</div>
+                            <div class="setting-description" style="line-height:1.6;">
+                                Heuristics gate every navigation instantly (sub-millisecond). After load, the local model reviews a page
+                                sample and can <b>escalate</b> a clean verdict to a warning — it never weakens a block.
+                                All inference is local; Ollama and the model are third-party software under their own licenses.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Legal & Privacy -->
+            <div id="legal" class="section">
+                <div class="setting-group">
+                    <h3>⚖️ Terms of Use</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Acceptance</div>
+                            <div class="setting-description" id="legalAccepted">…</div>
+                        </div>
+                        <button class="btn" onclick="showLegalModal()">View Full Terms</button>
+                    </div>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;white-space:pre-wrap;" id="legalText"></div>
                     </div>
                 </div>
             </div>
@@ -1935,6 +1970,89 @@
             });
         }
         initToolbarConfig();
+
+        // --- Local AI (Ollama) ---
+        async function refreshAIStatus() {
+            const api = window.browserAPI;
+            const el = document.getElementById('aiEngineStatus');
+            const sel = document.getElementById('aiModelSelect');
+            if (!api || !api.aiStatus || !el) return;
+            const s = await api.aiStatus();
+            if (s.running) {
+                el.textContent = `Running — ${s.model || 'no model'}`;
+                el.className = 'status-indicator status-connected';
+            } else if (s.installed) {
+                el.textContent = 'Installed (not running)';
+                el.className = 'status-indicator status-disconnected';
+            } else {
+                el.textContent = 'Not installed';
+                el.className = 'status-indicator status-disconnected';
+            }
+            if (sel) {
+                sel.innerHTML = '';
+                (s.models && s.models.length ? s.models : ['llama3.2:1b']).forEach(m => {
+                    const o = document.createElement('option');
+                    o.value = m; o.textContent = m;
+                    if (m === s.model) o.selected = true;
+                    sel.appendChild(o);
+                });
+            }
+        }
+
+        async function toggleAIProtection(toggle) {
+            toggle.classList.toggle('active');
+            const on = toggle.classList.contains('active');
+            if (window.browserAPI && window.browserAPI.aiSetEnabled) await window.browserAPI.aiSetEnabled(on);
+            localStorage.setItem('ai-protection', on ? '1' : '0');
+            showNotification(on ? 'AI verdicts enabled' : 'AI verdicts disabled — heuristics only', 'info');
+        }
+
+        async function setAIModel(m) {
+            if (window.browserAPI && window.browserAPI.aiSetModel) {
+                const applied = await window.browserAPI.aiSetModel(m);
+                showNotification(`AI model: ${applied}`, 'success');
+            }
+        }
+
+        async function installAI() {
+            const ok = await uiConfirm(
+                'Install Ollama + model?\n\n• Downloads ~2GB total via winget from ollama.com\n' +
+                '• Ollama and the model are third-party software under their own licenses\n' +
+                '• All AI analysis runs locally — nothing is sent to the cloud\n\nProceed?');
+            if (!ok) return;
+            showNotification('Installing AI — watch toolbar toasts for progress…', 'info');
+            const res = await window.browserAPI.aiInstall();
+            if (!res.ok) uiAlert(res.error || 'Install failed');
+            await refreshAIStatus();
+        }
+
+        async function testAI() {
+            showNotification('Testing AI classification…', 'info');
+            const res = await window.browserAPI.aiTest();
+            if (!res.ok) { uiAlert('AI test failed: ' + (res.error || 'unknown')); return; }
+            const v = res.verdict;
+            uiAlert(`🤖 AI verdict for example.com\n\nSafe: ${v.safe}\nRisk: ${v.risk}/100\nCategory: ${v.category}\nReason: ${v.reason}\nModel: ${v.model}`);
+        }
+
+        // --- Legal ---
+        async function loadLegal() {
+            const api = window.browserAPI;
+            if (!api || !api.legalStatus) return;
+            const st = await api.legalStatus();
+            document.getElementById('legalAccepted').textContent = st.accepted
+                ? `Accepted ${new Date(st.acceptedAt).toLocaleString()} (v${st.version})`
+                : 'Not yet accepted — shown at first launch';
+            const text = await api.legalText();
+            document.getElementById('legalText').textContent = text;
+        }
+
+        async function showLegalModal() {
+            const text = await window.browserAPI.legalText();
+            showModal('Terms of Use & Privacy Notice', escapeHtml(text));
+        }
+
+        refreshAIStatus();
+        loadLegal();
 
         async function runAIScan() {
             try {

@@ -939,6 +939,210 @@ function startSecurityScheduler() {
 ipcMain.handle('sec:lastCheck', () => lastCheckResult);
 ipcMain.handle('sec:deepCheckNow', () => { deepSecurityCheck(); return true; });
 
+// --- Local AI via Ollama --------------------------------------------------
+// Privacy property that matters: all inference is local — page content sent
+// to 127.0.0.1:11434 never leaves the machine. No cloud API, no keys.
+const OLLAMA_URL = 'http://127.0.0.1:11434';
+let aiEnabled = true;
+let aiModel = 'llama3.2:1b';
+let ollamaState = { installed: null, running: false, models: [] };
+
+async function ollamaProbe() {
+  try {
+    const res = await axios.get(`${OLLAMA_URL}/api/tags`, { timeout: 1500 });
+    ollamaState = {
+      installed: true, running: true,
+      models: (res.data.models || []).map(m => m.name)
+    };
+    if (ollamaState.models.length && !ollamaState.models.includes(aiModel)) {
+      aiModel = ollamaState.models.find(m => m.startsWith('llama3.2')) || ollamaState.models[0];
+    }
+  } catch (e) {
+    ollamaState.running = false;
+    ollamaState.models = [];
+    if (ollamaState.installed === null || ollamaState.installed === true) {
+      ollamaState.installed = await new Promise(resolve => {
+        const p = spawn('where', ['ollama'], { shell: true });
+        p.on('error', () => resolve(false));
+        p.on('close', code => resolve(code === 0));
+      });
+    }
+  }
+  return ollamaState;
+}
+
+async function aiClassifySite(url, contentSample) {
+  if (!ollamaState.running || !aiModel) return null;
+  const prompt =
+    'You are a website security classifier. Judge whether this page looks ' +
+    'phishing, scam, malware-distributing, or otherwise dangerous. Reply with ' +
+    'ONLY a JSON object: {"safe": true|false, "risk": 0-100, "category": ' +
+    '"phishing|malware|scam|spam|benign", "reason": "one short sentence"}.\n' +
+    `URL: ${url}\nPage sample:\n${String(contentSample || '').slice(0, 2500)}`;
+  try {
+    const res = await axios.post(`${OLLAMA_URL}/api/generate`, {
+      model: aiModel, prompt, stream: false, format: 'json',
+      options: { num_predict: 150, temperature: 0 }
+    }, { timeout: 20000 });
+    const verdict = JSON.parse(res.data.response || '{}');
+    return {
+      safe: !!verdict.safe,
+      risk: Number(verdict.risk) || 0,
+      category: String(verdict.category || 'unknown'),
+      reason: String(verdict.reason || ''),
+      model: aiModel
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Post-load AI enrichment: heuristics gate navigation (fast); the model
+// then reviews a content sample and can ESCALATE a clean verdict to a
+// warning — it never downgrades a heuristic block.
+async function aiEnrichScan(url, webContents) {
+  if (!aiEnabled || !ollamaState.running) return;
+  try {
+    const sample = await webContents.executeJavaScript(
+      `(document.title + '\\n' + (document.body ? document.body.innerText.slice(0, 2000) : ''))`
+    );
+    const verdict = await aiClassifySite(url, sample);
+    if (!verdict || webContents.isDestroyed()) return;
+    if (!verdict.safe && verdict.risk >= 60) {
+      mainWindow.webContents.send('sec-event', {
+        kind: 'ai',
+        type: 'warn',
+        message: `🤖 AI flagged ${hostOf(url)}: ${verdict.category} (${verdict.risk}/100) — ${verdict.reason}`
+      });
+      await webContents.executeJavaScript(`
+        if (!document.getElementById('ai-warning')) {
+          const w = document.createElement('div');
+          w.id = 'ai-warning';
+          w.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483646;' +
+            'background:linear-gradient(90deg,#8b0000,#b32d00);color:#fff;padding:12px;' +
+            'text-align:center;font:bold 14px sans-serif;';
+          w.innerHTML = '🤖 AI verdict: ${verdict.category.replace(/'/g, '')} — risk ${verdict.risk}/100. ' +
+            '${verdict.reason.replace(/'/g, '').replace(/</g, '')} ' +
+            '<button onclick="history.back()" style="margin-left:10px;padding:4px 12px;cursor:pointer;">← Leave</button>' +
+            '<button onclick="this.parentElement.remove()" style="margin-left:6px;padding:4px 12px;cursor:pointer;">Dismiss</button>';
+          document.documentElement.appendChild(w);
+        }`);
+      threatDetector.protectionLevel = 'HIGH';
+      mainWindow.webContents.send('threat-analysis', {
+        blocked: false, protectionLevel: 'HIGH', aiFlagged: true,
+        threats: [{ type: `AI:${verdict.category}`, severity: 'high', description: verdict.reason, source: 'ollama' }]
+      });
+    }
+  } catch (e) { /* AI is advisory — never break navigation */ }
+}
+
+ipcMain.handle('ai:status', async () => ({ ...(await ollamaProbe()), enabled: aiEnabled, model: aiModel }));
+
+ipcMain.handle('ai:setEnabled', (_e, on) => { aiEnabled = !!on; return aiEnabled; });
+
+ipcMain.handle('ai:setModel', async (_e, m) => {
+  if (ollamaState.models.includes(m)) aiModel = m;
+  return aiModel;
+});
+
+// Installs Ollama via winget and pulls the model — user-consented from the
+// Settings UI; streams progress to the chrome as sec-event toasts.
+ipcMain.handle('ai:install', async () => {
+  const notify = (message, type = 'info') =>
+    mainWindow && mainWindow.webContents.send('sec-event', { kind: 'ai', message, type });
+  const run = (cmd, args) => new Promise(resolve => {
+    const p = spawn(cmd, args, { shell: true });
+    p.on('error', () => resolve(-1));
+    p.on('close', code => resolve(code));
+  });
+  if (!ollamaState.installed) {
+    notify('🤖 Installing Ollama via winget (~700MB)…', 'info');
+    const code = await run('winget', ['install', 'Ollama.Ollama', '-e',
+      '--accept-source-agreements', '--accept-package-agreements']);
+    if (code !== 0) {
+      notify('❌ Ollama install failed — install it manually from ollama.com', 'error');
+      return { ok: false, error: 'winget install failed' };
+    }
+  }
+  // make sure the daemon is up
+  spawn('ollama', ['serve'], { shell: true, detached: true, stdio: 'ignore' }).unref();
+  await new Promise(r => setTimeout(r, 3000));
+  await ollamaProbe();
+  if (!ollamaState.running) {
+    notify('⚠️ Ollama installed but not responding yet — try again in a moment', 'warn');
+    return { ok: false, error: 'daemon not responding' };
+  }
+  if (!ollamaState.models.includes(aiModel)) {
+    notify(`🤖 Downloading model ${aiModel} (~1.3GB, one-time)…`, 'info');
+    const code = await run('ollama', ['pull', aiModel]);
+    if (code !== 0) {
+      notify('❌ Model download failed', 'error');
+      return { ok: false, error: 'model pull failed' };
+    }
+    await ollamaProbe();
+  }
+  notify(`✅ Local AI ready — ${aiModel} (all analysis stays on this device)`, 'success');
+  return { ok: true, model: aiModel };
+});
+
+ipcMain.handle('ai:test', async () => {
+  await ollamaProbe();
+  if (!ollamaState.running) return { ok: false, error: 'Ollama not running' };
+  const v = await aiClassifySite('https://example.com', 'Example Domain. This domain is for use in documentation examples.');
+  return v ? { ok: true, verdict: v } : { ok: false, error: 'classify failed' };
+});
+
+// --- Legal consent ---------------------------------------------------------
+// Terms + privacy notice acceptance is persisted in userData; LEGAL_VERSION
+// bump forces re-acceptance.
+const LEGAL_VERSION = '1.0';
+const legalPath = () => path.join(app.getPath('userData'), 'legal.json');
+
+const LEGAL_TEXT = `SECURE AI BROWSER — TERMS OF USE & PRIVACY NOTICE (v${LEGAL_VERSION})
+
+1. ACCEPTANCE. By using this software you accept these terms. If you do not agree, do not use it.
+
+2. NO WARRANTY. The software is provided "AS IS" and "AS AVAILABLE", without warranty of any kind, express or implied, including merchantability, fitness for a particular purpose, and non-infringement. Security features REDUCE risk; they cannot eliminate it. No software can guarantee anonymity or safety.
+
+3. LIMITATION OF LIABILITY. To the maximum extent permitted by law, the developers and contributors are NOT liable for any direct, indirect, incidental, consequential, or punitive damages — including data loss, financial loss, identity compromise, deanonymization, or legal consequences — arising from use or inability to use this software, even if advised of the possibility.
+
+4. YOUR RESPONSIBILITIES. You are solely responsible for: (a) your conduct online and compliance with all applicable laws; (b) whether Tor usage is lawful in your jurisdiction; (c) safeguarding your vault/wallet master passwords — THERE IS NO RECOVERY for lost master passwords except your own recovery key; (d) verifying sites before entering sensitive data — automated detection can and will miss threats.
+
+5. SECURITY FEATURES & LIMITS. The kill switch, threat gate, fingerprint shield, vault, wallet, and AI verdicts are best-effort protective tools. Heuristic and AI classifiers produce false positives AND false negatives. Do not rely on this software as your sole protection for high-risk activity.
+
+6. THIRD-PARTY COMPONENTS. This software embeds or uses: Chromium/Electron (BSD/LGPL), Tor (BSD), Ollama and its models (MIT / respective model licenses), Python/FastAPI. Each is governed by its own license; the developers are not responsible for third-party behavior, vulnerabilities, or changes.
+
+7. PRIVACY NOTICE — LOCAL-FIRST DESIGN.
+   • Telemetry: NONE. This software collects, transmits, and sells nothing.
+   • Stored locally only: encrypted vault/wallet (AES-256-GCM), favorites, settings, theme, trust list, extension files.
+   • Network traffic: with Tor on, traffic routes through the Tor network — exit nodes can see destination metadata (normal Tor property). With Tor off, traffic is direct.
+   • AI analysis: 100% local via Ollama (127.0.0.1). Page samples never leave this device. If Ollama is absent, heuristic analysis only.
+   • DNS: resolved via SOCKS5 through Tor when enabled.
+   • Downloads, cookies, history: stored only on this device under your control.
+
+8. AUTO-INSTALLED SOFTWARE. Clicking "Install AI" downloads and installs Ollama and a model from third-party sources via winget. You consent to their licenses and terms by proceeding.
+
+9. CHANGES. Terms may change; a version bump requires re-acceptance on next launch.`;
+
+ipcMain.handle('legal:text', () => LEGAL_TEXT);
+
+ipcMain.handle('legal:status', () => {
+  try {
+    const d = JSON.parse(fs.readFileSync(legalPath(), 'utf8'));
+    return { accepted: d.version === LEGAL_VERSION, acceptedAt: d.acceptedAt || null, version: LEGAL_VERSION };
+  } catch (e) {
+    return { accepted: false, acceptedAt: null, version: LEGAL_VERSION };
+  }
+});
+
+ipcMain.handle('legal:accept', () => {
+  fs.mkdirSync(path.dirname(legalPath()), { recursive: true });
+  fs.writeFileSync(legalPath(), JSON.stringify({ version: LEGAL_VERSION, acceptedAt: new Date().toISOString() }));
+  return { ok: true };
+});
+
+ipcMain.handle('app:quit', () => { app.quit(); return true; });
+
 ipcMain.handle('run-security-test', async (e, testType) => {
   return await runSecurityTest(testType);
 });
@@ -1074,7 +1278,8 @@ ipcMain.handle('set-download-folder', async () => {
 
 // Real-time website scanning
 async function scanWebsiteForThreats(url, webContents) {
-  if (!threatDetector || url.startsWith('secure://')) return;
+  // Only real web pages — data:, chrome-error:, about: etc. can't be scanned
+  if (!threatDetector || !/^https?:/i.test(url)) return;
   
   try {
     // Get page content for analysis
@@ -1134,7 +1339,11 @@ async function scanWebsiteForThreats(url, webContents) {
     // Update protection level and UI
     threatDetector.protectionLevel = analysis.protectionLevel;
     mainWindow.webContents.send('threat-analysis', analysis);
-    
+
+    // Local AI enrichment — runs detached so navigation isn't delayed.
+    // It can escalate a clean heuristic verdict to a warning, never the reverse.
+    if (!analysis.blocked) aiEnrichScan(url, webContents);
+
   } catch (error) {
     console.error('Real-time scan error:', error);
   }
@@ -1588,6 +1797,7 @@ app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
   loadExtensions();
+  ollamaProbe();
   startSecurityScheduler();
   createWindow();
 });
