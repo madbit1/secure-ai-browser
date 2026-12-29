@@ -230,9 +230,10 @@ function warningPage(url, analysis) {
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
     <p style="margin-top:24px;">
       <a href="secure://leave" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
-      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
+      <a href="secure://proceed-once?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed once</a>
+      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
     </p>
-    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. Trusting adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
+    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed once</b> loads it this time only — you'll be warned again next visit. <b>Trust</b> adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
   </body></html>`;
 }
 
@@ -382,6 +383,17 @@ function createTab(url = 'https://google.com', container = 'default') {
   // verdicts get a warning interstitial the user can act on.
   view.webContents.on('will-navigate', (e, navUrl) => {
     // Interstitial actions
+    if (navUrl.startsWith('secure://proceed-once')) {
+      e.preventDefault();
+      let target = '';
+      try { target = new URL(navUrl).searchParams.get('url') || ''; } catch (e2) { /* malformed */ }
+      if (/^https?:/i.test(target)) {
+        // One-shot pass: no trust entry, so the next visit warns again.
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+      return;
+    }
     if (navUrl.startsWith('secure://proceed')) {
       e.preventDefault();
       let target = '';
