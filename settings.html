@@ -134,6 +134,21 @@
 
         .setting-item:last-child { border-bottom: none; }
 
+        /* Shared list row — extensions, cards, store results.
+           Content div (flex:1) left, controls right; single line feel. */
+        .password-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            margin-bottom: 8px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+        .password-item img { align-self: center; }
+        .password-item .setting-description { margin-top: 2px; }
+
         .setting-label {
             font-weight: 600;
             font-size: 13px;
@@ -2758,10 +2773,11 @@
             if ((r.count || 0) > 12) {
                 const pages = Math.ceil(r.count / 12);
                 const cur = page || 1;
+                const link = 'display:inline-block;padding:4px 14px;border:1px solid var(--border);border-radius:6px;color:var(--accent);cursor:pointer;font-size:12px;';
                 pager.innerHTML =
-                    (cur > 1 ? `<a style="color:var(--accent);cursor:pointer;" onclick="amoSearch(${cur - 1})">‹ Prev</a> ` : '') +
-                    `<span class="setting-description"> page ${cur} of ${Math.min(pages, 50)} </span>` +
-                    (cur < pages ? `<a style="color:var(--accent);cursor:pointer;" onclick="amoSearch(${cur + 1})"> Next ›</a>` : '');
+                    (cur > 1 ? `<a style="${link}margin-right:8px;" onclick="amoSearch(${cur - 1})">‹ Prev</a>` : '') +
+                    `<span class="setting-description" style="margin:0 4px;">page ${cur} of ${Math.min(pages, 50)}</span>` +
+                    (cur < pages ? `<a style="${link}margin-left:8px;" onclick="amoSearch(${cur + 1})"> Next ›</a>` : '');
             }
         }
 
