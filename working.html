@@ -939,7 +939,7 @@
                     const s = JSON.parse(e.newValue || '{}');
                     if (s.favoritesBarVisible !== undefined) {
                         favoritesBarVisible = !!s.favoritesBarVisible;
-                        document.getElementById('favoritesBar').classList.toggle('show', favoritesBarVisible);
+                        document.getElementById('favoritesBar').classList.toggle('show', favoritesBarVisible && favorites.length > 0);
                         syncFavSearchVisibility();
                         if (favoritesBarVisible) updateFavoritesList();
                         reportChromeHeight();
@@ -1698,7 +1698,15 @@
         function updateFavoritesList() {
             const favoritesList = document.getElementById('favoritesList');
             favoritesList.innerHTML = '';
-            
+
+            // An empty bar is dead chrome — collapse it. favoritesBarVisible
+            // is the user's intent; it only displays while there's content.
+            const favBar = document.getElementById('favoritesBar');
+            const showBar = favoritesBarVisible && favorites.length > 0;
+            const wasShown = favBar.classList.contains('show');
+            favBar.classList.toggle('show', showBar);
+            if (wasShown !== showBar) reportChromeHeight();
+
             // Group favorites by folder — pinned items get their own
             // leading group so they always sit at the front of the bar.
             const folders = {};
@@ -1910,11 +1918,10 @@
         function toggleFavoritesBar() {
             favoritesBarVisible = !favoritesBarVisible;
             const favBar = document.getElementById('favoritesBar');
-            
-            if (favoritesBarVisible) {
-                favBar.classList.add('show');
-            } else {
-                favBar.classList.remove('show');
+            favBar.classList.toggle('show', favoritesBarVisible && favorites.length > 0);
+            if (favoritesBarVisible && favorites.length === 0 &&
+                typeof showFavoriteNotification === 'function') {
+                showFavoriteNotification('Press ☆ on a page to add your first favorite');
             }
             syncFavSearchVisibility();
             saveSettings();
