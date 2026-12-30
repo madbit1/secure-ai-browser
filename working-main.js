@@ -2210,8 +2210,14 @@ async function scanWebsiteForThreats(url, webContents) {
           \`;
           warning.innerHTML = \`
             ⚠️ SECURITY WARNING: ${analysis.threats.length} threats detected on this page
-            <button onclick="this.parentElement.remove()" style="float: right; background: none; border: none; color: white; font-size: 16px; cursor: pointer;">×</button>
           \`;
+          // Inline onclick= is blocked by strict page CSP — attach the handler
+          // from script instead so the dismiss works on every site.
+          const closeBtn = document.createElement('button');
+          closeBtn.textContent = '×';
+          closeBtn.style.cssText = 'float:right;background:none;border:none;color:white;font-size:16px;cursor:pointer;';
+          closeBtn.addEventListener('click', () => warning.remove());
+          warning.appendChild(closeBtn);
           document.body.insertBefore(warning, document.body.firstChild);
         }
       `;
