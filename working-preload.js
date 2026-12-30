@@ -121,6 +121,7 @@ const browserAPI = {
   vaultDisableTwoFactor: (masterPassword, recoveryKey, emailCode) => ipcRenderer.invoke('vault:disableTwoFactor', { masterPassword, recoveryKey, emailCode }),
   vaultUnlockTwoFactor: (masterPassword, second) => ipcRenderer.invoke('vault:unlockTwoFactor', { masterPassword, second }),
   vaultResetTwoFactor: (newMasterPassword, recoveryKey, emailCode) => ipcRenderer.invoke('vault:resetTwoFactor', { newMasterPassword, recoveryKey, emailCode }),
+  vaultAlertTest: () => ipcRenderer.invoke('vault:alertTest'),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
   zoomReset: () => ipcRenderer.invoke('zoom:reset'),
   onZoomLevel: (cb) => ipcRenderer.on('zoom-level', (_e, d) => cb(d)),
