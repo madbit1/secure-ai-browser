@@ -775,6 +775,38 @@ function createWindow() {
   if (!fs.existsSync(downloadFolder)) {
     fs.mkdirSync(downloadFolder, { recursive: true });
   }
+
+  // Downloads — one listener on the shared default session. This used to
+  // live inside per-tab setup, so every tab created added a listener that
+  // never left: N tabs meant every download fired N handlers.
+  session.defaultSession.on('will-download', (event, item) => {
+    const filename = item.getFilename();
+    const savePath = path.join(downloadFolder, filename);
+    const notify = (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    };
+
+    item.setSavePath(savePath);
+
+    item.on('updated', (_e, state) => {
+      if (state === 'interrupted') {
+        console.log('Download is interrupted but can be resumed');
+      } else if (state === 'progressing' && !item.isPaused()) {
+        notify('download-progress', {
+          filename,
+          progress: Math.round((item.getReceivedBytes() / item.getTotalBytes()) * 100),
+          receivedBytes: item.getReceivedBytes(),
+          totalBytes: item.getTotalBytes()
+        });
+      }
+    });
+
+    item.once('done', (_e, state) => {
+      notify('download-complete', state === 'completed'
+        ? { filename, savePath, success: true }
+        : { filename, savePath, success: false, error: `Download failed: ${state}` });
+    });
+  });
   
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -1014,49 +1046,8 @@ function createTab(url = '', container = 'default') {
     lastGesture.delete(view.webContents.id);
   });
 
-  // Handle downloads
-  view.webContents.session.on('will-download', (event, item) => {
-    const filename = item.getFilename();
-    const savePath = path.join(downloadFolder, filename);
-    
-    item.setSavePath(savePath);
-    
-    item.on('updated', (event, state) => {
-      if (state === 'interrupted') {
-        console.log('Download is interrupted but can be resumed');
-      } else if (state === 'progressing') {
-        if (item.isPaused()) {
-          console.log('Download is paused');
-        } else {
-          const progress = Math.round((item.getReceivedBytes() / item.getTotalBytes()) * 100);
-          mainWindow.webContents.send('download-progress', {
-            filename,
-            progress,
-            receivedBytes: item.getReceivedBytes(),
-            totalBytes: item.getTotalBytes()
-          });
-        }
-      }
-    });
-    
-    item.once('done', (event, state) => {
-      if (state === 'completed') {
-        mainWindow.webContents.send('download-complete', {
-          filename,
-          savePath,
-          success: true
-        });
-      } else {
-        mainWindow.webContents.send('download-complete', {
-          filename,
-          savePath,
-          success: false,
-          error: `Download failed: ${state}`
-        });
-      }
-    });
-  });
-  
+  // Downloads are handled once on the shared session — see whenReady.
+
   // Handle new window requests (open in new tab instead). Scheme-checked —
   // a page must not be able to window.open a file:/javascript:/data: URL
   // into a full browser tab.
@@ -1084,7 +1075,10 @@ function createTab(url = '', container = 'default') {
       // window.opener.postMessage and relays it to this webContents.
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: { fullscreenable: false, parent: mainWindow }
+        // No `parent:` — parented children each register a 'closed'
+        // listener on the main window, and stale OAuth popups leak them
+        // (the MaxListeners warning seen in dev logs).
+        overrideBrowserWindowOptions: { fullscreenable: false }
       };
     }
     if (/^https?:/i.test(url)) createTab(url);
