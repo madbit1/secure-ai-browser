@@ -684,9 +684,9 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Install / Setup AI</div>
-                            <div class="setting-description">Downloads Ollama (~700MB) + the model (~1.3GB) via winget. One-time, requires your consent — see Legal &amp; Privacy.</div>
+                            <div class="setting-description" id="aiInstallDesc">Downloads Ollama (~700MB) + the model (~1.3GB) via winget. One-time, requires your consent — see Legal &amp; Privacy.</div>
                         </div>
-                        <button class="btn success" onclick="installAI()">Install AI</button>
+                        <button class="btn success" id="aiInstallBtn" onclick="installAI()">Install AI</button>
                     </div>
                     <div class="setting-item">
                         <div>
@@ -3328,6 +3328,25 @@
                     sel.appendChild(o);
                 });
             }
+            // Reflect real state on the install button — don't offer a
+            // 2GB download when everything is already up and running.
+            const btn = document.getElementById('aiInstallBtn');
+            const desc = document.getElementById('aiInstallDesc');
+            if (btn) {
+                const ready = s.running && s.models && s.models.includes(s.model);
+                btn.textContent = ready ? '✓ Installed & running'
+                    : (s.installed || s.running) ? 'Finish setup' : 'Install AI';
+                btn.disabled = !!ready;
+                btn.style.opacity = ready ? '0.6' : '';
+                btn.style.cursor = ready ? 'default' : '';
+            }
+            if (desc) {
+                desc.textContent = s.running && s.models && s.models.includes(s.model)
+                    ? 'Ollama is installed, running, and the selected model is downloaded — nothing to do.'
+                    : s.installed || s.running
+                        ? 'Ollama is present — finishes setup (starts the daemon / downloads the ~1.3GB model if missing).'
+                        : 'Downloads Ollama (~700MB) + the model (~1.3GB) via winget. One-time, requires your consent — see Legal & Privacy.';
+            }
         }
 
         async function toggleAIProtection(toggle) {
@@ -3346,14 +3365,27 @@
         }
 
         async function installAI() {
+            // Check real state first — skip the download prompt entirely
+            // when Ollama + the model are already up.
+            const s = window.browserAPI && window.browserAPI.aiStatus
+                ? await window.browserAPI.aiStatus() : {};
+            if (s.running && s.models && s.models.includes(s.model)) {
+                showNotification('Local AI is already installed and running — nothing to download', 'success');
+                await refreshAIStatus();
+                return;
+            }
+            const steps = (s.installed || s.running)
+                ? '• Starts the Ollama service if needed\n• Downloads the model (~1.3GB) if missing\n'
+                : '• Downloads ~2GB total via winget from ollama.com\n';
             const ok = await uiConfirm(
-                'Install Ollama + model?\n\n• Downloads ~2GB total via winget from ollama.com\n' +
+                'Set up local AI?\n\n' + steps +
                 '• Ollama and the model are third-party software under their own licenses\n' +
                 '• All AI analysis runs locally — nothing is sent to the cloud\n\nProceed?');
             if (!ok) return;
-            showNotification('Installing AI — watch toolbar toasts for progress…', 'info');
+            showNotification('Setting up AI — watch toolbar toasts for progress…', 'info');
             const res = await window.browserAPI.aiInstall();
             if (!res.ok) uiAlert(res.error || 'Install failed');
+            else if (res.already) showNotification('AI was already installed and active', 'success');
             await refreshAIStatus();
         }
 

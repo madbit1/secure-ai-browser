@@ -2776,6 +2776,12 @@ ipcMain.handle('ai:install', async () => {
     p.on('error', () => resolve(-1));
     p.on('close', code => resolve(code));
   });
+  // Fresh probe — cached state may predate a manual install/start.
+  await ollamaProbe();
+  if (ollamaState.running && ollamaState.models.includes(aiModel)) {
+    notify(`✅ Local AI already installed and running — ${aiModel}`, 'success');
+    return { ok: true, already: true, model: aiModel };
+  }
   if (!ollamaState.installed) {
     notify('🤖 Installing Ollama via winget (~700MB)…', 'info');
     const code = await run('winget', ['install', 'Ollama.Ollama', '-e',
@@ -2784,14 +2790,17 @@ ipcMain.handle('ai:install', async () => {
       notify('❌ Ollama install failed — install it manually from ollama.com', 'error');
       return { ok: false, error: 'winget install failed' };
     }
+    ollamaState.installed = true;
   }
-  // make sure the daemon is up
-  spawn('ollama', ['serve'], { shell: true, detached: true, stdio: 'ignore' }).unref();
-  await new Promise(r => setTimeout(r, 3000));
-  await ollamaProbe();
   if (!ollamaState.running) {
-    notify('⚠️ Ollama installed but not responding yet — try again in a moment', 'warn');
-    return { ok: false, error: 'daemon not responding' };
+    // make sure the daemon is up
+    spawn('ollama', ['serve'], { shell: true, detached: true, stdio: 'ignore' }).unref();
+    await new Promise(r => setTimeout(r, 3000));
+    await ollamaProbe();
+    if (!ollamaState.running) {
+      notify('⚠️ Ollama installed but not responding yet — try again in a moment', 'warn');
+      return { ok: false, error: 'daemon not responding' };
+    }
   }
   if (!ollamaState.models.includes(aiModel)) {
     notify(`🤖 Downloading model ${aiModel} (~1.3GB, one-time)…`, 'info');
