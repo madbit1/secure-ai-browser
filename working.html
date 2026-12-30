@@ -340,6 +340,15 @@
             cursor: pointer;
             white-space: nowrap;
         }
+        /* Auto-opened results dropdown under the favorites search input */
+        #favSearchDrop { position: fixed; z-index: 999997; min-width: 260px; max-width: 340px; max-height: 320px;
+            overflow-y: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(0,0,0,.35); padding: 4px; display: none; }
+        #favSearchDrop .fsd-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px;
+            cursor: pointer; font-size: 13px; color: var(--text); }
+        #favSearchDrop .fsd-row.sel, #favSearchDrop .fsd-row:hover { background: var(--border); }
+        #favSearchDrop .fsd-row .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #favSearchDrop .fsd-row .d { color: var(--text-dim); font-size: 11px; white-space: nowrap; }
         .fav-controls input#favoritesSearch {
             height: 26px;
             box-sizing: border-box;
@@ -2471,36 +2480,79 @@
                 }
             });
             
-            // Search functionality
-            searchInput.addEventListener('input', () => {
-                const query = searchInput.value.toLowerCase();
-                if (!query) {
-                    updateFavoritesList();
-                    return;
+            // Search functionality — typing auto-opens a results dropdown
+            // under the input; ↑↓ picks, Enter opens, Esc dismisses.
+            const drop = document.createElement('div');
+            drop.id = 'favSearchDrop';
+            document.body.appendChild(drop);
+            let fsdItems = [], fsdSel = 0;
+
+            let fsdOverlay = false;
+            function hideFsd() {
+                drop.style.display = 'none';
+                if (fsdOverlay) {
+                    fsdOverlay = false;
+                    if (window.browserAPI && window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(false);
                 }
-                
-                const filtered = favorites.filter(fav => 
-                    fav.title.toLowerCase().includes(query) ||
-                    fav.url.toLowerCase().includes(query) ||
+            }
+            function renderFsd() {
+                const q = searchInput.value.toLowerCase().trim();
+                if (!q || searchInput.style.display === 'none') { hideFsd(); return; }
+                fsdItems = favorites.filter(fav =>
+                    (fav.title || '').toLowerCase().includes(q) ||
+                    (fav.url || '').toLowerCase().includes(q) ||
+                    (fav.folder && fav.folder.toLowerCase().includes(q)) ||
+                    favAllTags(fav).some(tag => tag.toLowerCase().includes(q))
+                ).slice(0, 12);
+                fsdSel = Math.min(fsdSel, Math.max(fsdItems.length - 1, 0));
+                drop.innerHTML = fsdItems.length
+                    ? fsdItems.map((f, i) =>
+                        `<div class="fsd-row${i === fsdSel ? ' sel' : ''}" data-i="${i}">` +
+                        `<span class="t">${escapeHtml(f.title || f.url)}</span>` +
+                        `<span class="d">${escapeHtml(favHostOf(f.url))}</span></div>`).join('')
+                    : '<div class="fsd-row" style="color:var(--text-dim);cursor:default;">No matches</div>';
+                const r = searchInput.getBoundingClientRect();
+                drop.style.left = r.left + 'px';
+                drop.style.top = (r.bottom + 4) + 'px';
+                drop.style.display = 'block';
+                // Rows can extend past the chrome into the BrowserView
+                // region — push the view down while we're open, same as
+                // the ▾ All dropdown does.
+                if (!fsdOverlay) {
+                    fsdOverlay = true;
+                    if (window.browserAPI && window.browserAPI.setChromeOverlay) window.browserAPI.setChromeOverlay(true);
+                }
+                drop.querySelectorAll('.fsd-row[data-i]').forEach(el => {
+                    el.onclick = () => { hideFsd(); openFavFromList(fsdItems[+el.dataset.i]); };
+                    el.onmousemove = () => { fsdSel = +el.dataset.i; renderFsd(); };
+                });
+            }
+
+            searchInput.addEventListener('input', () => {
+                fsdSel = 0;
+                const query = searchInput.value.toLowerCase();
+                if (!query) { hideFsd(); updateFavoritesList(); return; }
+                renderFsd();
+                const filtered = favorites.filter(fav =>
+                    (fav.title || '').toLowerCase().includes(query) ||
+                    (fav.url || '').toLowerCase().includes(query) ||
                     (fav.folder && fav.folder.toLowerCase().includes(query)) ||
                     favAllTags(fav).some(tag => tag.toLowerCase().includes(query))
                 );
-                
                 displayFilteredFavorites(filtered);
             });
 
-            // Enter = open the top match straight from the bar
-            let lastFavFiltered = [];
-            const origDisplay = displayFilteredFavorites;
-            displayFilteredFavorites = function(list) {
-                lastFavFiltered = list;
-                origDisplay(list);
-            };
             searchInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' && lastFavFiltered.length) {
+                if (e.key === 'ArrowDown') { e.preventDefault(); fsdSel = Math.min(fsdSel + 1, fsdItems.length - 1); renderFsd(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); fsdSel = Math.max(fsdSel - 1, 0); renderFsd(); }
+                else if (e.key === 'Enter') {
                     e.preventDefault();
-                    openFavFromList(lastFavFiltered[0]);
+                    if (fsdItems[fsdSel]) { hideFsd(); openFavFromList(fsdItems[fsdSel]); }
                 }
+                else if (e.key === 'Escape') { hideFsd(); }
+            });
+            document.addEventListener('click', (e) => {
+                if (!drop.contains(e.target) && e.target !== searchInput) hideFsd();
             });
         }
         
@@ -2536,6 +2588,7 @@
         window.addEventListener('load', () => {
             loadSettings();
             loadFavorites();
+            setupFavoritesSearch(); // was defined but never wired — the bar search + Ctrl+F were dead
             reportChromeHeight();
             setTimeout(reportChromeHeight, 300); // post-layout settle
             
