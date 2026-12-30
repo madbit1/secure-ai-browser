@@ -362,6 +362,15 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Restart browser</div>
+                            <div class="setting-description">Some changes only apply on restart (hardware acceleration, update installs). Relaunches the app and restores your tabs.</div>
+                        </div>
+                        <div>
+                            <button class="btn" onclick="restartApp()">↻ Restart</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Accent Color</div>
                             <div class="setting-description">Links, highlights, and active indicators</div>
                         </div>
@@ -2835,7 +2844,15 @@
         function setHardwareAccel(v) {
             if (window.browserAPI && window.browserAPI.appSetSetting) {
                 window.browserAPI.appSetSetting('hardwareAccel', v !== 'off');
-                showNotification(v === 'off' ? 'CPU rendering on restart' : 'GPU rendering on restart', 'info');
+                uiConfirm('Applies on restart. Restart now?').then(yes => {
+                    if (yes) restartApp();
+                    else showNotification(v === 'off' ? 'CPU rendering on next restart' : 'GPU rendering on next restart', 'info');
+                });
+            }
+        }
+        function restartApp() {
+            if (window.browserAPI && window.browserAPI.appRelaunch) {
+                window.browserAPI.appRelaunch();
             }
         }
         // Restore zoom/density picks on load

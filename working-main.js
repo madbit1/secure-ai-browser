@@ -160,6 +160,8 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
+// Clean restart — for settings that only apply at startup (GPU mode, etc.)
+ipcMain.handle('app:relaunch', () => { app.relaunch(); app.exit(0); });
 // Settings/tools pages run in a separate BrowserView — they can't reach the
 // chrome's DOM, so the active tab's URL has to come from here.
 ipcMain.handle('app:active-url', () =>
