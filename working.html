@@ -2179,6 +2179,7 @@
                     deleteBtn.textContent = '×';
                     deleteBtn.onclick = (e) => {
                         e.stopPropagation();
+                        e.preventDefault(); // the × sits INSIDE the favitem:// anchor — without this the default navigation still fires
                         const globalIndex = favorites.findIndex(f => f.url === fav.url);
                         if (globalIndex > -1) {
                             markFavDeleted(fav.url);

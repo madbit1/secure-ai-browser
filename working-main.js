@@ -931,6 +931,20 @@ function createWindow() {
   mainWindow.loadFile('working.html');
   attachInputHandlers(mainWindow.webContents);
 
+  // Favorites-bar items carry a favitem:// marker href (for the native
+  // context menu). If a click ever leaks through — e.g. the × delete
+  // button — resolve it into a real navigation here instead of letting
+  // Windows show "get an app to open this link" for an unknown scheme.
+  mainWindow.webContents.on('will-navigate', (e, navUrl) => {
+    if (!navUrl.startsWith('favitem://')) return;
+    e.preventDefault();
+    try {
+      const real = decodeURIComponent(navUrl.slice('favitem://'.length));
+      const t = tabs[activeTabIndex];
+      if (t && /^https?:/i.test(real)) t.view.webContents.loadURL(real);
+    } catch (err) { /* malformed marker — swallow */ }
+  });
+
   // Electron's default Help submenu is EMPTY on Windows — populate it with
   // the app's real help destinations instead. The stock View menu is also
   // wrong for a BrowserView app: its zoom/reload/devtools roles target the
