@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy - Secure AI Browser</title>
+<style>
+    :root {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --border: #30363d;
+        --text: #c9d1d9;
+        --text-dim: #8b949e;
+        --accent: #58a6ff;
+    }
+    :root[data-theme="light"] {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --text-dim: #57606a;
+        --accent: #0969da;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; padding: 40px 20px;
+        background: var(--bg); color: var(--text);
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        font-size: 15px; line-height: 1.65;
+    }
+    .doc { max-width: 720px; margin: 0 auto; }
+    .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 32px 36px;
+    }
+    h1 { font-size: 26px; margin: 0 0 4px; }
+    h2 { font-size: 18px; margin: 28px 0 8px; color: var(--text); }
+    .meta { color: var(--text-dim); font-size: 13px; margin-bottom: 8px; }
+    .tldr {
+        background: var(--bg); border: 1px solid var(--border);
+        border-left: 3px solid var(--accent);
+        border-radius: 8px; padding: 14px 18px; margin: 16px 0;
+    }
+    p, li { color: var(--text); }
+    ul { padding-left: 22px; }
+    li { margin: 5px 0; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { font-family: Consolas, monospace; font-size: 13px; background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+    .back { display: inline-block; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="doc">
+    <div class="card">
+        <h1>Privacy Policy</h1>
+        <div class="meta">Secure AI Browser · Stylish Future Technologies · Last updated: December 2025</div>
+
+        <div class="tldr">
+            <b>The short version: this software collects nothing.</b> There is no telemetry, no
+            analytics, no crash reporting, no advertising, no accounts and no tracking. Nothing you
+            do in the browser is sent to us — there is no "us" to send it to, because the software
+            runs no data-collection infrastructure of any kind.
+        </div>
+
+        <h2>1. Who we are</h2>
+        <p>Secure AI Browser is an open-source project published by Stylish Future Technologies
+        under the MIT license. Source code: <a href="https://github.com/madbit1/secure-ai-browser">github.com/madbit1/secure-ai-browser</a>.
+        This policy covers the browser application itself; it does not cover the websites you choose
+        to visit, which have their own policies.</p>
+
+        <h2>2. Data the software collects</h2>
+        <p><b>None.</b> Specifically, the software does not collect, transmit or store off-device:</p>
+        <ul>
+            <li>Browsing history, visited URLs, search queries or page content</li>
+            <li>Usage statistics, feature analytics or "product improvement" data</li>
+            <li>Device identifiers, hardware fingerprints or IP addresses</li>
+            <li>Crash reports or error logs (all logs stay in local files on your machine)</li>
+            <li>Credentials, vault contents, favorites or settings</li>
+            <li>Account information — there are no accounts</li>
+        </ul>
+
+        <h2>3. Data stored locally on your device</h2>
+        <p>Everything the browser stores remains on your computer under your control:</p>
+        <ul>
+            <li><b>Settings, favorites and tab sessions</b> — in the app's local storage on your device</li>
+            <li><b>Vault contents</b> (credentials, cards) — encrypted locally with AES-256-GCM; the
+            encryption key never leaves your device</li>
+            <li><b>Site data</b> (cookies, caches) — standard browser storage, clearable anytime via
+            Settings → Private Data</li>
+        </ul>
+        <p>Uninstalling the app and deleting its data folder removes all of it. Because nothing is
+        transmitted to us, there is nothing for us to access, sell, leak or hand over.</p>
+
+        <h2>4. Outbound connections — the complete list</h2>
+        <p>The software makes outbound connections only in these cases:</p>
+        <ul>
+            <li><b>Web pages you visit</b> — obviously; either directly or through the Tor network
+            when Tor is enabled. What those sites see is governed by their policies, not ours. Tor
+            mode hides your IP from them; the kill switch stops all traffic if the Tor path can't be
+            verified.</li>
+            <li><b>Tor verification checks</b> — only when you enable Tor or press "🧅 Check":
+            <code>check.torproject.org</code>, <code>api.ipify.org</code>, <code>ip-api.com</code>.
+            These see an IP address (yours, or the Tor exit's) in order to answer the question you
+            asked; no browsing data is sent.</li>
+            <li><b>Update checks</b> — the auto-updater queries GitHub Releases for the repository
+            above to offer new versions. It sends a version-comparison request only — no browsing
+            data, no fingerprint, no account. The download itself comes from GitHub over HTTPS.</li>
+            <li><b>Protection-list refresh</b> — a weekly fetch of the community blocklist
+            (StevenBlack unified hosts) from <code>raw.githubusercontent.com</code>, so tracker and
+            malware blocking stays current. One GET request, no identifying data.</li>
+            <li><b>Your own webhook (optional)</b> — if you configure a vault-unlock-alert URL in
+            Settings, unlock events are POSTed to <em>your</em> endpoint (Discord, Telegram, n8n…).
+            That destination is yours, not ours — the payload contains only the event and outcome,
+            never passwords.</li>
+            <li><b>Local services</b> — the bundled local backend and, if you install it, Ollama for
+            optional on-device AI page analysis and favorites tagging. Both run on
+            <code>127.0.0.1</code> and never leave your machine.</li>
+            <li><b>Chrome Web Store / extension sources</b> — only if you choose to load a
+            third-party extension; that extension is governed by its own policy.</li>
+        </ul>
+        <p>There are no license check-ins and no hidden endpoints. The full list is documented in
+        the whitepaper and verifiable in the source.</p>
+
+        <h2>5. What we cannot see</h2>
+        <p>Because there is no backend, we have no ability to see who uses the software, how often,
+        or what they do with it. We cannot recover a lost vault password (by design — only you hold
+        the key), and we cannot remotely access, wipe or alter your installation.</p>
+
+        <h2>6. Changes to this policy</h2>
+        <p>Any change will be committed to the public repository and posted on this page. If the
+        software ever collected data — which it is specifically architected not to — that change
+        would be visible in the source before it shipped.</p>
+
+        <h2>7. Contact</h2>
+        <p>Open an issue on <a href="https://github.com/madbit1/secure-ai-browser/issues">GitHub</a>
+        — that is the project's public contact channel.</p>
+
+        <a class="back" href="secure://home">← Back to Secure AI Browser</a>
+    </div>
+</div>
+<script>
+    // Match the app theme — same localStorage key the chrome uses
+    // (shared file:// origin), 'system' resolves via prefers-color-scheme.
+    function applyTheme() {
+        try {
+            const t = localStorage.getItem('browser-theme') || 'system';
+            document.documentElement.dataset.theme = t === 'system'
+                ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                : t;
+        } catch (e) { /* default dark */ }
+    }
+    applyTheme();
+    window.addEventListener('storage', (e) => {
+        if (e.key === 'browser-theme') applyTheme();
+    });
+</script>
+</body>
+</html>

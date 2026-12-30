@@ -70,13 +70,19 @@ Applied at document-start in the page's isolated world (invisible to page script
 
 ## 6. Blocking
 
-- **234,000+ domains** merged from EasyList, EasyPrivacy and the HaGeZi threat-intelligence feed — served by the local backend (`/blocklist`, `/blocklist/hosts`, `/plugins`) so other tools can consume the same list.
-- Suffix-walk Set lookup: every hostname is checked in O(domain labels) — constant at any list size.
+- **300,000+ domains** — the bundled list (EasyList, EasyPrivacy, HaGeZi threat-intelligence) merged with a cached upstream snapshot (StevenBlack unified hosts, ~85k domains). The upstream sync refreshes weekly at startup, is served to other tools via the local backend (`/blocklist`, `/blocklist/hosts`, `/plugins`), and refuses to cache suspiciously small responses — a truncated fetch can't gut protection.
+- Suffix-walk Set lookup: every hostname is checked in O(domain labels) — measured **~0.5 µs per lookup** on the full set; a 500-request page costs ~0.25 ms of total blocklist time.
 - HTTPS-Only: navigations and subresources auto-upgrade `http→https`; `.onion` and localhost are exempt (Tor hidden services are already end-to-end encrypted; upgrading would break them).
+- **Anti-bot compatibility shim**: verification providers (Cloudflare, hCaptcha, PerimeterX, DataDome, Arkose…) are exempt from third-party cookie stripping — without it, challenge iframes can't complete and sites loop forever. Same approach as Firefox ETP's shim list; still heuristic-scanned, not trusted.
+- **Gesture-aware popup blocking**: `window.open` is denied unless fired within 2.5 s of a real input gesture (tracked per-webContents, iframe clicks included). OAuth "Sign in with X" flows open as real popup windows; timer/ad popups die with a toast.
+- **OAuth opener bridge**: Electron+BrowserView popups get `window.opener = null` natively (no webPreferences combination restores it). The popup gets an injected opener shim whose `postMessage` relays through the main process and is re-dispatched in the opener as a real `MessageEvent` — Facebook→Google sign-in verified end-to-end.
 
 ## 7. Vaults
 
-- **Password vault**: AES-256-GCM, key derived (PBKDF2) from master password + unique salt. Login capture/fill runs in the page's isolated world — the site cannot observe it. Fills use native setters so frameworks like React register the input. Auto-locks after configurable inactivity (default 10 min, sliding window).
+- **Password vault**: AES-256-GCM with a **LUKS-style multi-slot key model** — entries encrypt under a random 256-bit data key; each credential (master password, recovery key, email code) gets a PBKDF2 verifier plus a wrap slot holding the data key. Rotating any credential re-wraps only its own slot, so password changes can't orphan entries or other credentials. Login capture/fill runs in the page's isolated world — the site cannot observe it. Fills use native setters so frameworks like React register the input. Auto-locks after configurable inactivity (default 10 min, sliding window).
+- **Recovery credentials**: a 256-bit recovery key shown once at setup (never stored — verifier + wrap only), plus a **revocable emailed recovery code** — same strength, meant to be mailed to yourself, and individually revocable/rotatable from Settings.
+- **Cryptographic two-factor unlock** (optional): the data key is XOR-split — the master password wraps share A, secondary secrets wrap share B. No single credential — password, recovery key, or emailed code — can reconstruct it. An `emergencyWrap` holds the data key under `H(recovery ‖ email)` so a forgotten password resets only by presenting BOTH secondaries. Enforced in the key wrapping, not the UI — flipping the flag in the vault file yields nothing.
+- **Unlock alerts**: every unlock/reset attempt (success or failure) fires a fire-and-forget POST to a user-configured webhook — event + outcome only, never secrets. Real signal with zero infrastructure; it alerts, it cannot block (blocking needs a server).
 - **Card wallet**: separate salt + separate password. Cards are **masked by default** — listing never returns full PAN; every reveal re-authenticates; autofill exists only inside a 3-minute window after explicit unlock. Card brand detection is prefix-only and local.
 
 ## 8. Extensions (`.secx`)
@@ -104,7 +110,7 @@ The 🛡 sheet explains per-site: encryption, Tor-vs-direct, trust status, AI ve
 |---|---|---|
 | Tor | All-traffic, rotation, verified exit, bridges, kill switch | Private-window-only, no verification |
 | AI privacy | Local inference, on-device | Cloud assistant (different feature) |
-| Blocklist | ~235k domains | ~100k+ (uBO-derived) |
+| Blocklist | ~300k domains, weekly upstream sync | ~100k+ (uBO-derived) |
 | Engine patch cadence | Electron (trails) | Chromium stable (same-day) |
 | Auditing | None (small codebase) | Multiple audits, bug bounty |
 | Extension ecosystem | `.secx` (own) | Chrome Web Store |
@@ -120,8 +126,11 @@ Verdict: a hardened anonymity/privacy tool; not yet a general-purpose Brave repl
 | `127.0.0.1:11434` | Ollama inference | AI features only |
 | `127.0.0.1:5005` | Local backend API | Always (loopback only) |
 | `bridges.torproject.org` snowflake fronts | Bridge rendezvous | Only when Snowflake mode set |
+| `github.com` / `objects.githubusercontent.com` | Auto-update check + download | App start |
+| `raw.githubusercontent.com` | Blocklist upstream sync | Startup, weekly cadence |
+| User-configured webhook URL | Vault-unlock alert events | Only if configured — unlock/reset attempts |
 
-No analytics, no telemetry, no update beacons.
+No analytics, no telemetry, no beacons of our own. The update check sends only a version comparison; the blocklist sync is a plain GET; the alert webhook goes to your endpoint, not ours.
 
 ## 13. Legal & licensing
 

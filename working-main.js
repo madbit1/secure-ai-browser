@@ -1030,6 +1030,8 @@ function loadInternalPage(view, url) {
   } else if (u.startsWith('secure://settings')) {
     const hash = u.includes('#') ? u.split('#')[1] : '';
     view.webContents.loadFile('settings.html', hash ? { hash } : {});
+  } else if (u.startsWith('secure://privacy')) {
+    view.webContents.loadFile('privacy.html');
   }
 }
 
@@ -1037,7 +1039,7 @@ function loadInternalPage(view, url) {
 // address bar and session restore should keep the secure:// form.
 function internalPageUrl(fileUrl) {
   const u = String(fileUrl);
-  const m = /^file:\/\/.+\/(home|donate|settings)\.html(#.*)?$/i.exec(u);
+  const m = /^file:\/\/.+\/(home|donate|settings|privacy)\.html(#.*)?$/i.exec(u);
   return m ? 'secure://' + m[1].toLowerCase() + (m[2] || '') : u;
 }
 
@@ -1317,18 +1319,15 @@ function createTab(url = '', container = 'default') {
   mainWindow.setBrowserView(view);
   layoutActiveView();
   
-  // Handle settings page specially (supports deep-links like
-  // secure://settings#favorites to open a specific section)
-  if (url.startsWith('secure://settings')) {
-    const hash = url.includes('#') ? url.split('#')[1] : '';
-    view.webContents.loadFile('settings.html', hash ? { hash } : {});
-    tabs[activeTabIndex].title = 'Settings';
-    tabs[activeTabIndex].url = url;
-    updateTabsList();
-  } else if (url.startsWith('secure://home')) {
-    const hash = url.includes('#') ? url.split('#')[1] : '';
-    view.webContents.loadFile('home.html', hash ? { hash } : {});
-    tabs[activeTabIndex].title = url.includes('#support') ? 'Support the Project' : 'New Tab';
+  // Internal pages route through loadInternalPage so every secure://
+  // variant (home/settings/donate/privacy, with #section hashes) loads
+  // identically to a mid-session navigate().
+  if (url.startsWith('secure://')) {
+    loadInternalPage(view, url);
+    tabs[activeTabIndex].title =
+      url.startsWith('secure://settings') ? 'Settings'
+      : url.startsWith('secure://privacy') ? 'Privacy Policy'
+      : url.includes('#support') ? 'Support the Project' : 'New Tab';
     tabs[activeTabIndex].url = url;
     updateTabsList();
   } else if (/^https?:/i.test(url) || url === 'about:blank') {
