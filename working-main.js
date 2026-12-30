@@ -87,6 +87,15 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 // Keyboard shortcuts + context menu for a given webContents (tab views and
 // the chrome window itself). Both are gated by the persisted settings.
 function attachInputHandlers(wc) {
+  // A detached devtools window is a separate OS window — parent it to the
+  // browser so it always stays on top of our window and can't be lost
+  // behind other apps. (Docked devtools has no window; fromWebContents
+  // returns null and this is skipped.)
+  wc.on('devtools-opened', () => {
+    const dtwc = wc.devToolsWebContents;
+    const win = dtwc && BrowserWindow.fromWebContents(dtwc);
+    if (win && win !== mainWindow) win.setParentWindow(mainWindow);
+  });
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     const ctrl = input.control || input.meta;
