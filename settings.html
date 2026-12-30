@@ -786,7 +786,7 @@
                     <div class="setting-item" id="secondFactorRow" style="display:none;">
                         <div>
                             <div class="setting-label">Second credential</div>
-                            <div class="setting-description">Two-factor is on — enter your recovery key OR your emailed code. Then press Unlock again.</div>
+                            <div class="setting-description">Two-factor is on — enter your recovery key OR your email recovery code. Then press Unlock again.</div>
                         </div>
                         <div>
                             <input type="password" placeholder="Recovery key or email code" id="secondFactorInput">
@@ -794,8 +794,8 @@
                     </div>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Recovery passkey</div>
-                            <div class="setting-description">Shown once at vault setup — save it in your email or notes. It unlocks the vault without the master password; it is never stored anywhere.</div>
+                            <div class="setting-label">Recovery key</div>
+                            <div class="setting-description">The 64-character key shown once at vault setup — it unlocks the vault without the master password and is never stored anywhere. Save it in your email or notes.</div>
                         </div>
                         <div>
                             <input type="password" placeholder="Paste recovery key" id="recoveryKeyInput" style="margin-right: 10px;">
@@ -805,7 +805,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Email recovery code <span id="emailCodeBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
-                            <div class="setting-description">A second, revocable unlock code meant to be emailed to yourself. Same strength as the recovery key — but you can rotate or revoke it anytime. Paste it into "Unlock with key" to use it.</div>
+                            <div class="setting-description">A second, revocable unlock code — click Generate and it is shown ONCE; email it to yourself or store it somewhere safe. Same strength as the recovery key, but you can rotate or revoke it anytime. Paste it into "Unlock with key" to use it.</div>
                         </div>
                         <div>
                             <button class="btn" onclick="generateEmailCode()" id="emailCodeBtn">Generate</button>
@@ -815,7 +815,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Two-factor unlock <span id="twoFactorBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
-                            <div class="setting-description">Require the master password plus a second credential (recovery key or emailed code) — no single credential opens the vault. Forgotten master password can then only be reset with BOTH the recovery key and the email code.</div>
+                            <div class="setting-description">Opening the vault needs the master password plus ONE second credential — recovery key OR email recovery code. Resetting a forgotten master password needs BOTH. Enabling requires an email recovery code to be generated first.</div>
                         </div>
                         <div>
                             <button class="btn" id="twoFactorBtn" onclick="toggleTwoFactor()">Enable</button>
@@ -1864,7 +1864,7 @@
                 document.getElementById('secondFactorRow').style.display = '';
                 const second = document.getElementById('secondFactorInput').value.trim();
                 if (!second) {
-                    uiAlert('Two-factor is on — also enter your recovery key or emailed code, then press Unlock again.');
+                    uiAlert('Two-factor is on — also enter your recovery key or email recovery code in the "Second credential" field, then press Unlock again.');
                     return;
                 }
                 result = await api.vaultUnlockTwoFactor(password, second);
@@ -1978,23 +1978,29 @@
             if (!s.enabled) {
                 if (!vaultUnlocked) { uiAlert('Unlock the vault first'); return; }
                 if (!s.canEnable) { uiAlert('Generate an email recovery code first — it is the second credential.'); return; }
-                if (!(await uiConfirm('Enable two-factor unlock? Afterwards: master password + recovery key (or email code) to open. Resetting a forgotten master password will need BOTH the recovery key and the email code.'))) return;
-                const pw = await uiPrompt('Enter master password:', '', true);
+                if (!(await uiConfirm(
+                    'Enable two-factor unlock?\n\n' +
+                    'Afterwards, opening the vault needs:\n' +
+                    '  1. Your master password, AND\n' +
+                    '  2. ONE other credential — recovery key OR email recovery code\n\n' +
+                    'If you ever forget the master password, resetting it needs BOTH the recovery key AND the email recovery code.\n\n' +
+                    'You will be asked for all three now — cancel if you do not have both codes saved.'))) return;
+                const pw = await uiPrompt('Step 1 of 3 — your master password:', '', true);
                 if (!pw) return;
-                const rec = await uiPrompt('Enter your recovery key:', '', true);
+                const rec = await uiPrompt('Step 2 of 3 — your recovery key:\n(the 64-character key shown once when the vault was created)', '', true);
                 if (!rec) return;
-                const em = await uiPrompt('Enter your emailed code:', '', true);
+                const em = await uiPrompt('Step 3 of 3 — your email recovery code:\n(the 64-character code shown when you clicked Generate — if you did not save it, cancel and click Generate again for a new one)', '', true);
                 if (!em) return;
                 const r = await api.vaultEnableTwoFactor(pw, rec, em);
                 if (r && r.ok) showNotification('Two-factor unlock enabled', 'success');
                 else uiAlert((r && r.error) || 'Failed to enable');
             } else {
                 if (!(await uiConfirm('Disable two-factor unlock? The master password alone will open the vault again.'))) return;
-                const pw = await uiPrompt('Enter master password:', '', true);
+                const pw = await uiPrompt('Your master password:', '', true);
                 if (!pw) return;
-                const rec = await uiPrompt('Enter your recovery key:', '', true);
+                const rec = await uiPrompt('Your recovery key:\n(the 64-character key shown once when the vault was created)', '', true);
                 if (!rec) return;
-                const em = await uiPrompt('Enter your emailed code (if configured):', '', true);
+                const em = await uiPrompt('Your email recovery code (leave empty if you never generated one):', '', true);
                 const r = await api.vaultDisableTwoFactor(pw, rec, em || '');
                 if (r && r.ok) showNotification('Two-factor unlock disabled', 'success');
                 else uiAlert((r && r.error) || 'Failed to disable');
@@ -2334,7 +2340,7 @@
                 uiAlert('Vault unavailable');
                 return;
             }
-            const secretKey = await uiPrompt('Enter your recovery secret key:', '', true);
+            const secretKey = await uiPrompt('Your recovery key:\n(the 64-character key shown once when the vault was created)', '', true);
             if (!secretKey) return;
             const newPassword = await uiPrompt('Enter new master password (minimum 10 characters):', '', true);
             if (!newPassword) return;
@@ -2345,7 +2351,7 @@
             let result = await api.vaultResetWithSecret(secretKey, newPassword);
             // Under 2FA a single secret cannot reset — both secondaries are required
             if (result && !result.ok && result.requiresTwoFactorReset) {
-                const emailCode = await uiPrompt('Two-factor is on — enter your emailed code as well:', '', true);
+                const emailCode = await uiPrompt('Two-factor is on — enter your email recovery code as well:\n(the code shown once when you clicked Generate — regenerate it first if you never saved it)', '', true);
                 if (!emailCode) return;
                 result = await api.vaultResetTwoFactor(newPassword, secretKey, emailCode);
             }
