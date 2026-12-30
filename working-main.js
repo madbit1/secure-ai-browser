@@ -2763,6 +2763,8 @@ async function setupAdvancedPrivacyProtection() {
   await cookieHandler.enhanceIpProtection(session.defaultSession);
 }
 
+app.setAppUserModelId('com.secureaibrowser.app');
+
 app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
