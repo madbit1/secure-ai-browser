@@ -97,6 +97,7 @@
         .tile .name { display: block; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
 
         .support {
+            position: relative;
             margin-top: 40px;
             background: var(--surface);
             border: 1px solid var(--border);
@@ -105,6 +106,18 @@
             text-align: center;
             max-width: 480px;
         }
+        .support .dismiss {
+            position: absolute;
+            top: 6px;
+            right: 8px;
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            font-size: 15px;
+            cursor: pointer;
+            padding: 2px 6px;
+        }
+        .support .dismiss:hover { color: var(--text); }
         .support p { font-size: 12.5px; color: var(--text-dim); margin: 0 0 10px; line-height: 1.5; }
         .support a {
             display: inline-block;
@@ -134,11 +147,12 @@
     <div class="tiles">
         <a class="tile" href="secure://settings#help"><span class="icon">📖</span><span class="name">Help &amp; Guide</span></a>
         <a class="tile" href="secure://settings"><span class="icon">⚙️</span><span class="name">Settings</span></a>
-        <a class="tile" href="secure://donate"><span class="icon">💜</span><span class="name">Support</span></a>
+        <a class="tile" id="tileSupport" href="secure://donate"><span class="icon">💜</span><span class="name">Support</span></a>
         <a class="tile" href="https://github.com/madbit1/secure-ai-browser" target="_blank"><span class="icon">⭐</span><span class="name">GitHub</span></a>
     </div>
 
-    <div class="support">
+    <div class="support" id="supportCard">
+        <button class="dismiss" id="dismissSupport" title="Don't show this again — it stays in Help → Support the Project">×</button>
         <p>This browser is free and community-funded — no ads, no trackers, no sponsored defaults.</p>
         <a href="secure://donate">Support the project</a>
     </div>
@@ -166,6 +180,20 @@
     // same-origin internal pages, so theme changes apply live.
     window.addEventListener('storage', (e) => {
         if (e.key === 'browser-theme') applyTheme();
+    });
+
+    // Support card/tile: dismissible — the entry point stays in
+    // Help → Support the Project and Settings afterward.
+    const SUPPORT_KEY = 'donate-support-dismissed';
+    function hideSupport() {
+        document.getElementById('supportCard')?.remove();
+        document.getElementById('tileSupport')?.remove();
+    }
+    try { if (localStorage.getItem(SUPPORT_KEY)) hideSupport(); } catch (e) {}
+    document.getElementById('dismissSupport').addEventListener('click', (e) => {
+        e.preventDefault();
+        try { localStorage.setItem(SUPPORT_KEY, '1'); } catch (e2) {}
+        hideSupport();
     });
 </script>
 </body>

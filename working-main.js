@@ -646,6 +646,19 @@ function loadHomeInView(view) {
 
 function createTab(url = '', container = 'default') {
   if (!url) url = appSettings.homepage || 'secure://home';
+
+  // Internal pages are singletons — a third "Support" or "Settings" tab
+  // just annoys; focus the existing one (and apply any #section hash).
+  if (url.startsWith('secure://')) {
+    const base = url.split('#')[0];
+    const idx = tabs.findIndex(t => (t.url || '').split('#')[0] === base);
+    if (idx >= 0) {
+      switchTab(idx);
+      if (url.includes('#')) loadInternalPage(tabs[idx].view, url);
+      return;
+    }
+  }
+
   const containerSes = container !== 'default' && CONTAINER_DEFS[container]
     ? containerSession(container)
     : null;
