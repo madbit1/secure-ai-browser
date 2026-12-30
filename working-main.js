@@ -2567,9 +2567,27 @@ function saveChromeExtStore() {
   } catch (e) { /* best effort */ }
 }
 
+// Permissions Electron's extension host cannot provide — MV2/VPN-style
+// add-ons using these can destabilize the whole session on load (RusVPN's
+// proxy + webRequestBlocking took the app down at every startup). Skip
+// loading them and mark the entry so Settings can say why.
+const UNSUPPORTED_EXT_PERMS = ['proxy', 'webRequestBlocking', 'nativeMessaging'];
+
+function chromeExtIncompatible(dir) {
+  try {
+    const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    const perms = (man.permissions || []).concat(man.host_permissions || []);
+    const bad = perms.filter(p => UNSUPPORTED_EXT_PERMS.includes(p));
+    return bad.length ? `needs ${bad.join(', ')} — not supported by this browser's extension host` : null;
+  } catch (e) { return null; }
+}
+
 async function loadChromeExtensionsInto(ses) {
   for (const stored of chromeExtensions) {
     if (stored.enabled === false) continue;
+    const why = chromeExtIncompatible(stored.path);
+    if (why) { stored.incompatible = why; continue; }
+    delete stored.incompatible;
     try {
       const ext = await ses.loadExtension(stored.path, { allowFileAccess: true });
       stored.id = ext.id; // refresh — id is derived from the manifest key
@@ -2594,6 +2612,10 @@ ipcMain.handle('ext:loadUnpacked', async () => {
   }
   if (chromeExtensions.some(x => path.resolve(x.path) === path.resolve(dir))) {
     return { ok: false, error: 'That extension folder is already loaded' };
+  }
+  const incompatible = chromeExtIncompatible(dir);
+  if (incompatible) {
+    return { ok: false, error: `Cannot load this extension: it ${incompatible}` };
   }
   try {
     const ext = await session.defaultSession.loadExtension(dir, { allowFileAccess: true });
@@ -2625,9 +2647,10 @@ function chromeMatchToRegExp(p) {
 }
 
 ipcMain.handle('ext:listChrome', () =>
-  chromeExtensions.map(({ id, name, version, path: p, missing, enabled }) => {
+  chromeExtensions.map(({ id, name, version, path: p, missing, enabled, incompatible }) => {
     const info = chromeExtManifestInfo(p);
     return { id, name, version, path: p, missing: !!missing, enabled: enabled !== false,
+      incompatible: incompatible || null,
       matches: info.matches, permissions: info.permissions };
   }));
 
@@ -2638,6 +2661,7 @@ ipcMain.handle('ext:testChrome', (_e, { id, url }) => {
   const stored = chromeExtensions.find(x => x.id === id);
   if (!stored) return { ok: false, error: 'Extension not found' };
   if (stored.missing) return { ok: false, error: 'Folder not found — the extension was not loaded' };
+  if (stored.incompatible) return { ok: false, error: `Incompatible — ${stored.incompatible}` };
   const loaded = stored.enabled !== false && !!session.defaultSession.getExtension(id);
   const info = chromeExtManifestInfo(stored.path);
   const patterns = info.matches;
@@ -2657,6 +2681,11 @@ ipcMain.handle('ext:toggleChrome', async (_e, id) => {
   const stored = chromeExtensions.find(x => x.id === id);
   if (!stored) return { ok: false };
   const enabling = stored.enabled === false;
+  if (enabling) {
+    const why = chromeExtIncompatible(stored.path);
+    if (why) { stored.incompatible = why; saveChromeExtStore(); return { ok: false, error: `Cannot enable: ${why}` }; }
+    delete stored.incompatible;
+  }
   const sessions = [session.defaultSession, ...containerSessions.values()];
   if (enabling) {
     for (const ses of sessions) {
@@ -2735,6 +2764,10 @@ ipcMain.handle('amo:install', async (_e, { slug, fileUrl }) => {
     });
     if (!fs.existsSync(path.join(extDir, 'manifest.json'))) {
       return { ok: false, error: 'Downloaded package has no manifest.json — not a valid extension' };
+    }
+    const incompatible = chromeExtIncompatible(extDir);
+    if (incompatible) {
+      return { ok: false, error: `Cannot install "${slug}": it ${incompatible}` };
     }
     const existing = chromeExtensions.find(x => path.resolve(x.path) === path.resolve(extDir));
     if (existing) return { ok: true, name: existing.name, already: true };

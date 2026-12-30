@@ -2734,10 +2734,11 @@
                     <div style="flex:1;min-width:0;">
                         <div style="font-weight:600">${escapeHtml(ext.name || ext.id)} <span class="setting-description">v${escapeHtml(ext.version || '?')}</span></div>
                         <div class="setting-description">${escapeHtml(ext.path)}${ext.missing ? ' — folder not found (not loaded)' : ''}</div>
+                        ${ext.incompatible ? `<div class="setting-description" style="color:var(--danger);">⚠️ Incompatible — ${escapeHtml(ext.incompatible)}</div>` : ''}
                         <div class="setting-description">${ext.matches && ext.matches.length ? 'Runs on: ' + escapeHtml(ext.matches.join(', ')) : 'No content scripts — background-only'}${ext.enabled === false ? ' — currently OFF' : ''}${ext.permissions && ext.permissions.length ? ' · wants: ' + escapeHtml(ext.permissions.join(', ')) : ''}</div>
                     </div>
                     <button class="btn" data-act="test">Test</button>
-                    <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle" title="Enable / disable"></div>
+                    <div class="toggle ${ext.enabled && !ext.incompatible ? 'active' : ''}" data-act="toggle" title="${ext.incompatible ? 'Cannot enable — incompatible' : 'Enable / disable'}"></div>
                     <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
                 row.querySelector('[data-act="test"]').onclick = async (e) => {
                     e.target.disabled = true; e.target.textContent = '…';
