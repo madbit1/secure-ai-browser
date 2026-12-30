@@ -1,17 +1,6 @@
-// electron-builder configuration.
-// Azure Trusted Signing engages only when all four env vars are present —
-// local dev builds (and any CI without the secrets) stay unsigned.
-const azureSignOptions = (process.env.AZURE_TS_ENDPOINT &&
-                          process.env.AZURE_TS_ACCOUNT &&
-                          process.env.AZURE_TS_CERT_PROFILE &&
-                          process.env.AZURE_TENANT_ID &&
-                          process.env.AZURE_CLIENT_ID &&
-                          process.env.AZURE_CLIENT_SECRET) ? {
-  endpoint: process.env.AZURE_TS_ENDPOINT,
-  codeSigningAccountName: process.env.AZURE_TS_ACCOUNT,
-  certificateProfileName: process.env.AZURE_TS_CERT_PROFILE
-} : null;
-
+// electron-builder configuration. Builds unsigned installers — there is
+// no free code-signing path that clears SmartScreen (SignPath Foundation
+// requires demonstrated adoption; can be revisited later).
 module.exports = {
   appId: 'com.secureaibrowser.app',
   productName: 'Secure AI Browser',
@@ -35,8 +24,7 @@ module.exports = {
     '!**/*.log'
   ],
   win: {
-    target: ['nsis'],
-    ...(azureSignOptions ? { azureSignOptions } : {})
+    target: ['nsis']
   },
   nsis: {
     oneClick: false,

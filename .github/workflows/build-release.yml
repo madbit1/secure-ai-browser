@@ -1,25 +1,6 @@
-# Build the Windows installer and sign it — Azure Trusted Signing when
-# configured, SignPath if its secrets exist, otherwise unsigned.
-#
-# === Azure Trusted Signing setup (all on YOUR Azure account) ============
-#   1. Azure subscription → create a "Trusted Signing" account
-#      (~$10/mo). Pick a region; the endpoint is region-specific
-#      (e.g. https://eus2.codesigning.azure.net/).
-#   2. Complete Identity Validation (individual or org — a few days).
-#   3. Create a certificate profile (Public Trust).
-#   4. Entra → App registrations → new app → Certificates & secrets →
-#      new client secret. Under the Trusted Signing account →
-#      Access control → add role "Trusted Signing Certificate Profile
-#      Signer" for that app registration.
-#   5. Repo secrets (Settings → Secrets → Actions):
-#        AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
-#      Repo variables (Settings → Variables → Actions):
-#        AZURE_TS_ENDPOINT, AZURE_TS_ACCOUNT, AZURE_TS_CERT_PROFILE
-#
-# Signing happens DURING electron-builder, so latest.yml + blockmap
-# checksums always match the shipped binary — auto-update keeps working.
-# (SignPath-style post-build signing was removed: re-signing the exe after
-# the build invalidates those checksums and breaks electron-updater.)
+# Build the Windows installer and publish it to a GitHub Release as the
+# electron-updater feed. Currently unsigned — no free code-signing path
+# clears SmartScreen (SignPath Foundation requires demonstrated adoption).
 #
 # Then: push a tag (git tag v0.1.0 && git push --tags) or run manually
 # from the Actions tab. The installer lands on the GitHub Release.
@@ -30,7 +11,7 @@
 # would behave. Verify an installed copy launches the backend before
 # publishing a release.
 
-name: Sign installer
+name: Build and release installer
 
 permissions:
   contents: write
@@ -63,19 +44,9 @@ jobs:
         shell: pwsh
         run: Remove-Item dist/*.exe, dist/*.blockmap, dist/latest.yml, dist/builder-debug.yml -Force -ErrorAction SilentlyContinue
 
-      # electron-builder.js only adds azureSignOptions when all of
-      # these are set — without them `npm run dist` produces an unsigned
-      # build on the same code path.
       - name: Build installer
         run: npm run dist
         shell: pwsh
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_TS_ENDPOINT: ${{ vars.AZURE_TS_ENDPOINT }}
-          AZURE_TS_ACCOUNT: ${{ vars.AZURE_TS_ACCOUNT }}
-          AZURE_TS_CERT_PROFILE: ${{ vars.AZURE_TS_CERT_PROFILE }}
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

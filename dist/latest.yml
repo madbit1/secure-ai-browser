@@ -1,8 +1,8 @@
 version: 0.2.2
 files:
   - url: Secure-AI-Browser-Setup-0.2.2.exe
-    sha512: DvUWzo9l8C4UM3oUC0zZfMgaM0j6feVWbETs5CPAYisYoB0oX3TyY7aluI2eP+set8flzr3MR413XfOikyD/Rw==
-    size: 108101450
+    sha512: 4Vgn0uaCGsA8TFcUopLRfSk23Rq7SfuFM9Alhm1cLLcjotPn0cMbezgJgzIZ8oijQnwh9kihRgMWsmOFF4uzNA==
+    size: 108101069
 path: Secure-AI-Browser-Setup-0.2.2.exe
-sha512: DvUWzo9l8C4UM3oUC0zZfMgaM0j6feVWbETs5CPAYisYoB0oX3TyY7aluI2eP+set8flzr3MR413XfOikyD/Rw==
-releaseDate: '2026-12-30T12:20:38.259Z'
+sha512: 4Vgn0uaCGsA8TFcUopLRfSk23Rq7SfuFM9Alhm1cLLcjotPn0cMbezgJgzIZ8oijQnwh9kihRgMWsmOFF4uzNA==
+releaseDate: '2026-12-30T12:40:08.620Z'
