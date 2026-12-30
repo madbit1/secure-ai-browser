@@ -543,6 +543,8 @@ function createWindow() {
             else dialog.showMessageBox(mainWindow, { message: 'Update checks only work in the installed build.' });
           } },
         { type: 'separator' },
+        { label: 'Support the Project…', click: () => createTab('secure://donate') },
+        { type: 'separator' },
         { label: 'Privacy Policy', click: () => createTab('https://secure-ai-browser.hashpeekpower.workers.dev/privacy') },
         { label: 'Source on GitHub', click: () => createTab('https://github.com/madbit1/secure-ai-browser') },
         { type: 'separator' },
@@ -814,6 +816,11 @@ function createTab(url = 'https://google.com', container = 'default') {
     const hash = url.includes('#') ? url.split('#')[1] : '';
     view.webContents.loadFile('settings.html', hash ? { hash } : {});
     tabs[activeTabIndex].title = 'Settings';
+    tabs[activeTabIndex].url = url;
+    updateTabsList();
+  } else if (url.startsWith('secure://donate')) {
+    view.webContents.loadFile('donate.html');
+    tabs[activeTabIndex].title = 'Support the Project';
     tabs[activeTabIndex].url = url;
     updateTabsList();
   } else if (/^https?:/i.test(url) || url === 'about:blank') {

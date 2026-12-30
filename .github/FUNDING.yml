@@ -1,0 +1,6 @@
+# Shows a "Sponsor" button on the repository page.
+# github takes effect once madbit1 enrolls in GitHub Sponsors (free at
+# github.com/sponsors). Add the Ko-fi name / custom links when set up.
+github: [madbit1]
+# ko_fi: your-kofi-username
+# custom: ['https://paypal.me/yourname']
