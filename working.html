@@ -56,7 +56,8 @@
 
         #toolbar {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
+            overflow: hidden;
             padding: 8px 12px;
             background: var(--surface);
             border-bottom: 1px solid var(--border);
@@ -64,8 +65,10 @@
             gap: 6px;
         }
 
-        /* Nothing may vanish when the window shrinks: url bar shrinks to a
-           floor then the row wraps; tabs scroll horizontally. */
+        /* Single-row toolbar like other browsers: the url bar and status
+           text absorb all shrink pressure (buttons never squeeze below
+           their icon), then at narrow widths button word-labels collapse
+           to icon-only, then the status text hides entirely. */
         /* IP/health dot next to the Tor status — green = anonymous &
            verified, red = exposed/failing, dim = Tor off by choice */
         .ip-dot {
@@ -83,9 +86,23 @@
 
         #toolbar .status {
             min-width: 0;
+            flex: 0 1 auto;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+
+        #toolbar button { flex-shrink: 0; }
+
+        /* Narrow windows: drop word labels first, then the status text —
+           same progressive collapse real browser toolbars do. */
+        @media (max-width: 980px) {
+            #toolbar .tb-label { display: none; }
+        }
+        @media (max-width: 720px) {
+            /* Secondary actions hide entirely — all remain reachable via
+               Settings, the Help menu, or keyboard. */
+            #toolbar .status, #toolbar .tb-secondary { display: none; }
         }
 
         #toolbar button {
@@ -112,7 +129,7 @@
 
         #urlInput {
             flex: 1;
-            min-width: 120px;
+            min-width: 60px;
             padding: 7px 14px;
             background: var(--bg);
             color: var(--text);
@@ -540,17 +557,17 @@
         <button data-tb="home" onclick="goHome()" title="Home">🏠</button>
         <input id="urlInput" type="text" placeholder="Search or enter address" onkeypress="handleEnter(event)">
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
-        <button data-tb="go" onclick="navigate()" title="Navigate to address">Go</button>
-        <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+ Tab</button>
+        <button data-tb="go" class="tb-secondary" onclick="navigate()" title="Navigate to address">→<span class="tb-label"> Go</span></button>
+        <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+<span class="tb-label"> Tab</span></button>
         <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span><span id="ipDot" class="ip-dot"></span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
-        <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍 Scan</button>
-        <button data-tb="torcheck" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅 Check</button>
-        <button data-tb="downloads" onclick="openDownloads()" title="Open Downloads Folder">📁</button>
-        <button data-tb="plugins" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
-        <button data-tb="reader" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
-        <button data-tb="help" onclick="openHelp()" title="Help & how protection works">❓</button>
-        <button id="updateBtn" onclick="restartToUpdate()" style="display:none;background:var(--success);color:#fff;font-weight:600;" title="Update ready — restart to install">⬆ Update</button>
+        <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍<span class="tb-label"> Scan</span></button>
+        <button data-tb="torcheck" class="tb-secondary" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅<span class="tb-label"> Check</span></button>
+        <button data-tb="downloads" class="tb-secondary" onclick="openDownloads()" title="Open Downloads Folder">📁</button>
+        <button data-tb="plugins" class="tb-secondary" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
+        <button data-tb="reader" class="tb-secondary" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
+        <button data-tb="help" class="tb-secondary" onclick="openHelp()" title="Help & how protection works">❓</button>
+        <button id="updateBtn" onclick="restartToUpdate()" style="display:none;background:var(--success);color:#fff;font-weight:600;" title="Update ready — restart to install">⬆<span class="tb-label"> Update</span></button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
