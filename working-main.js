@@ -150,10 +150,6 @@ function resnapDevToolsWindows() {
 }
 
 function attachInputHandlers(wc) {
-  // A detached devtools window is a separate OS window — parent it to the
-  // browser so it always stays on top of our window, and snap it flush to
-  // the browser's right edge like a docked panel. (Docked devtools has no
-  // window; fromWebContents returns null and this is skipped.)
   // Detached devtools render into dtHost — snapped to the browser's right.
   const host = getDtHost();
   wc.setDevToolsWebContents(host.webContents);
