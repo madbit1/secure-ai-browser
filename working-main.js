@@ -414,9 +414,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
-    // Custom toolbar UI — the native File/Edit/View menu bar doesn't belong
-    // and stays light regardless of the app theme (Alt still reveals it).
-    autoHideMenuBar: true,
+    // Menu bar stays visible — note it follows the OS theme, not the app's,
+    // so it stays light in dark mode (a Windows limitation, not themable).
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
