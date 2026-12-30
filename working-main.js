@@ -2421,13 +2421,15 @@ function loadExtensions() {
       try {
         const ext = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
         if (!ext.name || !ext.code) continue;
+        const matchGlobs = (Array.isArray(ext.matches) && ext.matches.length ? ext.matches : ['*://*/*']);
         extensions.push({
           id: f,
           name: ext.name,
           version: ext.version || '1.0',
           description: ext.description || '',
           enabled: ext.enabled !== false,
-          matchers: (Array.isArray(ext.matches) && ext.matches.length ? ext.matches : ['*://*/*']).map(secxGlobToRegExp),
+          matches: matchGlobs,
+          matchers: matchGlobs.map(secxGlobToRegExp),
           code: String(ext.code)
         });
       } catch (e) { /* malformed .secx — skip */ }
@@ -2453,7 +2455,41 @@ function runExtensionsFor(wc, url) {
 }
 
 ipcMain.handle('ext:list', () =>
-  extensions.map(({ id, name, version, description, enabled }) => ({ id, name, version, description, enabled })));
+  extensions.map(({ id, name, version, description, enabled, matches }) => ({ id, name, version, description, enabled, matches })));
+
+// A loadable URL derived from a match glob — used by the extension test
+// when the user does not supply one. '*://*.example.com/*' -> example.com.
+function urlFromMatchGlob(glob) {
+  const m = String(glob).match(/^([^:]*):\/\/([^/]*)(\/.*)?$/);
+  const host = (m && m[2] && m[2] !== '*' ? m[2].replace(/^\*\./, '') : 'example.com').replace(/\*/g, 'x');
+  return `https://${host}/`;
+}
+
+// Proof a .secx actually works: load a page matching its own patterns in a
+// hidden window, run the code there, and report whether it executed clean.
+ipcMain.handle('ext:test', async (_e, { id, url }) => {
+  const ext = extensions.find(x => x.id === id);
+  if (!ext) return { ok: false, error: 'Extension not found' };
+  if (!ext.enabled) return { ok: false, error: 'Extension is disabled — enable it first' };
+  const testUrl = (url && /^https?:\/\//i.test(url)) ? url : urlFromMatchGlob(ext.matches[0]);
+  if (!ext.matchers.some(r => r.test(testUrl))) {
+    return { ok: true, url: testUrl, matched: false, ran: false,
+      error: `URL does not match its patterns (${ext.matches.join(', ')}) — it would not run there` };
+  }
+  let win;
+  try {
+    win = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, sandbox: true } });
+    await win.loadURL(testUrl);
+    const result = await win.webContents.executeJavaScript(
+      `(function(){ try {\n${ext.code}\n; return '__SECX_OK__'; } catch (e) { return '__SECX_ERR__:' + e.message; } })()`);
+    const ran = result === '__SECX_OK__';
+    return { ok: true, url: testUrl, matched: true, ran, error: ran ? null : String(result).slice(6, 220) };
+  } catch (e) {
+    return { ok: false, url: testUrl, matched: true, ran: false, error: String(e.message || e).slice(0, 200) };
+  } finally {
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+});
 
 ipcMain.handle('ext:install', async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
@@ -2558,9 +2594,50 @@ ipcMain.handle('ext:loadUnpacked', async () => {
   }
 });
 
+// What the manifest declares — shown in Settings so users can see where an
+// extension runs and what it asked for.
+function chromeExtManifestInfo(dir) {
+  try {
+    const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    const matches = (man.content_scripts || []).flatMap(cs => cs.matches || []);
+    const permissions = (man.permissions || []).concat(man.host_permissions || []);
+    return { matches, permissions };
+  } catch (e) { return { matches: [], permissions: [] }; }
+}
+
+function chromeMatchToRegExp(p) {
+  if (p === '<all_urls>') return /^https?:/i;
+  return secxGlobToRegExp(p); // same scheme://host/path shape
+}
+
 ipcMain.handle('ext:listChrome', () =>
-  chromeExtensions.map(({ id, name, version, path: p, missing, enabled }) =>
-    ({ id, name, version, path: p, missing: !!missing, enabled: enabled !== false })));
+  chromeExtensions.map(({ id, name, version, path: p, missing, enabled }) => {
+    const info = chromeExtManifestInfo(p);
+    return { id, name, version, path: p, missing: !!missing, enabled: enabled !== false,
+      matches: info.matches, permissions: info.permissions };
+  }));
+
+// Proof for Chrome-style extensions: the runtime side is Electron's own
+// session.loadExtension — verify it IS loaded, then check whether a URL
+// falls inside its manifest-declared content-script matches.
+ipcMain.handle('ext:testChrome', (_e, { id, url }) => {
+  const stored = chromeExtensions.find(x => x.id === id);
+  if (!stored) return { ok: false, error: 'Extension not found' };
+  if (stored.missing) return { ok: false, error: 'Folder not found — the extension was not loaded' };
+  const loaded = stored.enabled !== false && !!session.defaultSession.getExtension(id);
+  const info = chromeExtManifestInfo(stored.path);
+  const patterns = info.matches;
+  const testUrl = (url && /^https?:\/\//i.test(url)) ? url
+    : (patterns.length ? urlFromMatchGlob(patterns[0]) : 'https://example.com/');
+  const matched = patterns.length ? patterns.some(p => chromeMatchToRegExp(p).test(testUrl)) : null;
+  return {
+    ok: true, url: testUrl, loaded, matched, patterns,
+    note: !loaded ? 'Not loaded — it is disabled or failed to load'
+      : matched === null ? 'Loaded — it declares no content scripts (background/service-worker extension)'
+      : matched ? `Loaded — its content scripts would be injected on ${testUrl}`
+      : `Loaded, but ${testUrl} is outside its declared matches — it would not run there`
+  };
+});
 
 ipcMain.handle('ext:toggleChrome', async (_e, id) => {
   const stored = chromeExtensions.find(x => x.id === id);

@@ -642,6 +642,7 @@
         <button data-tb="reader" class="tb-secondary" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
         <button data-tb="help" class="tb-secondary" onclick="openHelp()" title="Help & how protection works">❓</button>
         <button id="updateBtn" onclick="restartToUpdate()" style="display:none;background:var(--success);color:#fff;font-weight:600;" title="Update ready — restart to install">⬆<span class="tb-label"> Update</span></button>
+        <button data-tb="theme" id="themeToggleBtn" onclick="toggleThemeQuick()" title="Switch dark / light theme">🌓</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
     </div>
 
@@ -1178,6 +1179,11 @@
             const stored = localStorage.getItem('browser-theme') || 'system';
             const theme = resolveTheme();
             document.documentElement.dataset.theme = theme;
+            const tb = document.getElementById('themeToggleBtn');
+            if (tb) {
+                tb.textContent = theme === 'dark' ? '🌙' : '☀️';
+                tb.title = `Theme: ${theme}${stored === 'system' ? ' (following system)' : ''} — click to switch`;
+            }
             // Also flip prefers-color-scheme so dark-aware sites follow
             if (window.browserAPI && window.browserAPI.setNativeTheme) {
                 window.browserAPI.setNativeTheme(stored);
@@ -1193,11 +1199,18 @@
         }
         applyAppearance();
 
+        // One-click dark/light on the toolbar — flips the resolved theme and
+        // makes it explicit (leaving 'system' follow-mode until reset there).
+        function toggleThemeQuick() {
+            localStorage.setItem('browser-theme', resolveTheme() === 'dark' ? 'light' : 'dark');
+            applyAppearance();
+        }
+
         // Toolbar customization — which buttons are visible (Settings → Toolbar)
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
             go: true, newtab: true, tortoggle: true,
-            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, help: true
+            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, help: true, theme: true
         };
         // Chrome height is pushed to the main process so the BrowserView is
         // laid out below the REAL chrome — not a hardcoded 140px. Must fire on
@@ -1225,6 +1238,7 @@
         applyToolbarConfig();
         window.addEventListener('storage', e => {
             if (e.key === 'browser-toolbar') applyToolbarConfig();
+            if (e.key === 'browser-theme' || e.key === 'browser-theme-colors' || e.key === 'browser-bg-image') applyAppearance();
             if (e.key === 'browser-settings') {
                 try {
                     const s = JSON.parse(e.newValue || '{}');

@@ -959,6 +959,7 @@
                     </div>
                     <div class="setting-item" style="flex-direction: column; align-items: stretch;">
                         <div class="setting-label">Installed Extensions</div>
+                        <div class="setting-description" style="margin-top:4px;">An enabled extension runs its code automatically on the sites it declares, the moment each page loads — the toggle is the whole on/off switch, there is nothing to press per-site. <b>Test</b> loads a real matching page and executes the code to prove it works.</div>
                         <div id="extList" style="margin-top: 10px;"></div>
                     </div>
                 </div>
@@ -1000,6 +1001,7 @@
                     </div>
                     <div class="setting-item" style="flex-direction: column; align-items: stretch;">
                         <div class="setting-label">Loaded Chrome Extensions</div>
+                        <div class="setting-description" style="margin-top:4px;">Enabled ones are loaded by the browser engine — their content scripts inject automatically on every site their manifest declares. Toolbar popups have no UI in this browser. <b>Test</b> reports whether it is actually loaded and which sites it would run on.</div>
                         <div id="chromeExtList" style="margin-top: 10px;"></div>
                     </div>
                 </div>
@@ -2675,15 +2677,26 @@
                 const row = document.createElement('div');
                 row.className = 'password-item';
                 row.innerHTML = `
-                    <div style="flex:1">
+                    <div style="flex:1;min-width:0;">
                         <div style="font-weight:600">${escapeHtml(ext.name)} <span class="setting-description">v${escapeHtml(ext.version)}</span></div>
                         <div class="setting-description">${escapeHtml(ext.description || '')}</div>
+                        <div class="setting-description">Runs on: ${escapeHtml((ext.matches || []).join(', '))}${ext.enabled ? '' : ' — currently OFF'}</div>
                     </div>
-                    <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle"></div>
+                    <button class="btn" data-act="test">Test</button>
+                    <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle" title="On = runs automatically on matching sites"></div>
                     <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
+                row.querySelector('[data-act="test"]').onclick = async (e) => {
+                    e.target.disabled = true; e.target.textContent = '…';
+                    const r = await api.extTest(ext.id);
+                    e.target.disabled = false; e.target.textContent = 'Test';
+                    if (r.ok && r.matched && r.ran) uiAlert(`✅ ${ext.name} WORKS\n\nLoaded a real page (${r.url}) — the URL matched its patterns and the code ran without errors.`);
+                    else if (r.ok && r.matched && !r.ran) uiAlert(`⚠️ ${ext.name}\n\nMatched ${r.url} but its code threw an error:\n\n${r.error}`);
+                    else if (r.ok && !r.matched) uiAlert(`⚠️ ${ext.name}\n\n${r.error}`);
+                    else uiAlert(`❌ Test failed: ${r.error || 'unknown error'}`);
+                };
                 row.querySelector('[data-act="toggle"]').onclick = async (e) => {
                     const r = await api.extToggle(ext.id);
-                    if (r.ok) e.target.classList.toggle('active', r.enabled);
+                    if (r.ok) { e.target.classList.toggle('active', r.enabled); await loadExtensionsList(); }
                 };
                 row.querySelector('[data-act="del"]').onclick = async () => {
                     if (await uiConfirm(`Remove extension "${ext.name}"?`)) {
@@ -2718,15 +2731,23 @@
                 const row = document.createElement('div');
                 row.className = 'password-item';
                 row.innerHTML = `
-                    <div style="flex:1">
+                    <div style="flex:1;min-width:0;">
                         <div style="font-weight:600">${escapeHtml(ext.name || ext.id)} <span class="setting-description">v${escapeHtml(ext.version || '?')}</span></div>
                         <div class="setting-description">${escapeHtml(ext.path)}${ext.missing ? ' — folder not found (not loaded)' : ''}</div>
+                        <div class="setting-description">${ext.matches && ext.matches.length ? 'Runs on: ' + escapeHtml(ext.matches.join(', ')) : 'No content scripts — background-only'}${ext.enabled === false ? ' — currently OFF' : ''}${ext.permissions && ext.permissions.length ? ' · wants: ' + escapeHtml(ext.permissions.join(', ')) : ''}</div>
                     </div>
+                    <button class="btn" data-act="test">Test</button>
                     <div class="toggle ${ext.enabled ? 'active' : ''}" data-act="toggle" title="Enable / disable"></div>
                     <button class="btn" data-act="del" style="margin-left:8px">Remove</button>`;
+                row.querySelector('[data-act="test"]').onclick = async (e) => {
+                    e.target.disabled = true; e.target.textContent = '…';
+                    const r = await api.extTestChrome(ext.id);
+                    e.target.disabled = false; e.target.textContent = 'Test';
+                    uiAlert(`${r.ok && r.loaded ? '✅' : '⚠️'} ${ext.name || ext.id}\n\n${r.note || r.error || 'unknown'}\n\nDeclared sites: ${(r.patterns || []).join(', ') || '(none)'}\nTested URL: ${r.url || '-'}`);
+                };
                 row.querySelector('[data-act="toggle"]').onclick = async (e) => {
                     const r = await api.extToggleChrome(ext.id);
-                    if (r.ok) e.target.classList.toggle('active', r.enabled);
+                    if (r.ok) { e.target.classList.toggle('active', r.enabled); await loadChromeExtList(); }
                 };
                 row.querySelector('[data-act="del"]').onclick = async () => {
                     if (await uiConfirm(`Remove extension "${ext.name || ext.id}"?`)) {
@@ -3417,7 +3438,8 @@
             ['newtab', '+ New Tab'],
             ['tortoggle', '🧅 Tor Toggle'], ['scan', '🔍 Scan'],
             ['torcheck', '🧅 Tor Check'], ['downloads', '📁 Downloads'],
-            ['plugins', '🧩 Protection List'], ['reader', '📖 Reader Mode']
+            ['plugins', '🧩 Protection List'], ['reader', '📖 Reader Mode'],
+            ['theme', '🌓 Theme Toggle']
         ];
         function initToolbarConfig() {
             const container = document.getElementById('toolbarConfig');
