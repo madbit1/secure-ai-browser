@@ -45,8 +45,20 @@ jobs:
         run: Remove-Item dist/*.exe, dist/*.blockmap, dist/latest.yml, dist/builder-debug.yml -Force -ErrorAction SilentlyContinue
 
       - name: Build installer
-        run: npm run dist
+        # Call the builder CLI directly — the `electron-builder` bin shim has
+        # silently exited 0 producing no output (both locally and in CI —
+        # every release up to v0.2.5 published with zero assets).
+        run: node node_modules/electron-builder/cli.js --win nsis --publish never
         shell: pwsh
+
+      # Hard gate: never let a silent no-op build publish an empty release
+      # again. If dist/ has no real installer, fail BEFORE the release step.
+      - name: Verify installer exists
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist/*.exe -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 10MB }
+          if (-not $exe) { Write-Error "FATAL: no installer in dist/ — build produced nothing"; exit 1 }
+          Write-Output "installer OK: $($exe.Name) ($([math]::Round($exe.Length/1MB))MB)"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
