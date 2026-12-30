@@ -1706,6 +1706,76 @@
             }
         }
 
+        // ---- Auto keyword tags ----
+        // fav.tags = manual (dialog) tags; fav.autoTags = generated — kept
+        // separate so AI refreshes never clobber manual edits. Search
+        // merges both. Toggle lives in the ▾ All dropdown footer.
+        function favAutoTagOn() {
+            try { return localStorage.getItem('fav-ai-tagging') !== 'off'; } catch (e) { return true; }
+        }
+        function setFavAutoTag(on) {
+            try { localStorage.setItem('fav-ai-tagging', on ? 'on' : 'off'); } catch (e) {}
+        }
+        function favAllTags(f) {
+            return [...new Set([...(f.tags || []), ...(f.autoTags || [])])];
+        }
+        const FAV_STOPWORDS = new Set(['the','a','an','and','or','of','for','to','in','on','at','is','it','my','your','new','with','how','what','best','top','www','com','net','org','io','dev','app','co','uk','site','official','home','page','index','html','php','aspx','login','sign','en','docs','www2']);
+        // Offline keyword derivation — hostname parts + title/path words.
+        // This runs even with AI off; the model refines on top.
+        function favAutoTags(fav) {
+            let host = '', pathStr = '';
+            try {
+                const u = new URL(fav.url);
+                host = u.hostname.replace(/^www\./, '');
+                pathStr = decodeURIComponent(u.pathname);
+            } catch (e) {}
+            const words = (host + ' ' + pathStr + ' ' + (fav.title || ''))
+                .toLowerCase().split(/[^a-z0-9]+/)
+                .filter(w => w.length >= 3 && !FAV_STOPWORDS.has(w) && !/^\d+$/.test(w));
+            return [...new Set(words)].slice(0, 8);
+        }
+        // AI refinement — merges model keywords into autoTags in place.
+        // Fire-and-forget; heuristic tags already cover the search gap.
+        async function enrichFavTags(fav) {
+            try {
+                if (!favAutoTagOn() || !window.browserAPI || !window.browserAPI.favAiKeywords) return;
+                const r = await window.browserAPI.favAiKeywords(fav.url, fav.title);
+                if (r && r.ok && r.tags && r.tags.length) {
+                    fav.autoTags = [...new Set([...favAutoTags(fav), ...r.tags])].slice(0, 10);
+                    saveFavorites();
+                    updateFavoritesList();
+                    const dd = document.getElementById('favDropdown');
+                    if (dd && dd.classList.contains('open')) renderFavDropdown();
+                }
+            } catch (e) {}
+        }
+        // Refresh-on-visit: main relays page-title updates; if a favorited
+        // page's title changed (or it has no autoTags yet) re-derive them.
+        const favTagCooldown = new Map();
+        if (window.browserAPI && window.browserAPI.onFavPageVisited) {
+            window.browserAPI.onFavPageVisited(({ url, title }) => {
+                try {
+                    if (!favAutoTagOn() || !url || !title) return;
+                    const fav = favorites.find(f => favKey(f.url) === favKey(url));
+                    if (!fav) return;
+                    const key = favKey(fav.url);
+                    const now = Date.now();
+                    if (now - (favTagCooldown.get(key) || 0) < 90000) return;
+                    const fresh = (fav.taggedFor !== title) || !(fav.autoTags || []).length;
+                    if (!fresh) return;
+                    favTagCooldown.set(key, now);
+                    fav.title = fav.title || title;
+                    fav.autoTags = favAutoTags({ url: fav.url, title });
+                    fav.taggedFor = title;
+                    saveFavorites();
+                    updateFavoritesList();
+                    const dd = document.getElementById('favDropdown');
+                    if (dd && dd.classList.contains('open')) renderFavDropdown();
+                    enrichFavTags(fav);
+                } catch (e) {}
+            });
+        }
+
         function saveFavoriteFromDialog(button) {
             const dialog = topmostDialog(button);
             const title = document.getElementById('favTitle').value;
@@ -1734,12 +1804,18 @@
                 existing.title = title.trim();
                 existing.folder = folder || 'General';
                 existing.tags = tags.split(',').map(t => t.trim()).filter(t => t);
+                if (existing.taggedFor !== title.trim()) {
+                    existing.taggedFor = title.trim();
+                    if (favAutoTagOn()) existing.autoTags = favAutoTags(existing);
+                }
             } else {
                 favorites.push({
                     title: title.trim(),
                     url,
                     folder: folder || 'General',
                     tags: tags.split(',').map(t => t.trim()).filter(t => t),
+                    autoTags: favAutoTagOn() ? favAutoTags({ url, title }) : [],
+                    taggedFor: title.trim(),
                     dateAdded: new Date().toISOString(),
                     visitCount: 0
                 });
@@ -1748,6 +1824,9 @@
             updateFavoritesList();
             saveFavorites();
             updateStarButton();
+
+            const saved = existing || favorites[favorites.length - 1];
+            enrichFavTags(saved); // async — AI keywords merge in behind the toast
 
             showFavoriteNotification(existing ? `Updated "${title}"` : `Added "${title}" to ${folder}`);
             dialog.remove();
@@ -1771,7 +1850,8 @@
             const shown = favorites.filter(f =>
                 !q || (f.title || '').toLowerCase().includes(q) ||
                       (f.url || '').toLowerCase().includes(q) ||
-                      (f.folder || '').toLowerCase().includes(q));
+                      (f.folder || '').toLowerCase().includes(q) ||
+                      favAllTags(f).some(t => t.toLowerCase().includes(q)));
             counter.textContent = `${shown.length} of ${favorites.length}`;
 
             if (!shown.length) {
@@ -1810,7 +1890,10 @@
                     };
                     const dom = document.createElement('span');
                     dom.className = 'dom';
-                    dom.textContent = favHostOf(fav.url);
+                    const tagList = favAllTags(fav).slice(0, 3);
+                    dom.textContent = favHostOf(fav.url) +
+                        (tagList.length ? ' · ' + tagList.map(t => '#' + t).join(' ') : '');
+                    dom.title = tagList.length ? 'Tags: ' + favAllTags(fav).join(', ') : '';
                     const pin = document.createElement('button');
                     pin.className = 'pin' + (fav.pinned ? ' on' : '');
                     pin.textContent = fav.pinned ? '⭐' : '☆';
@@ -1863,8 +1946,25 @@
             dd.innerHTML =
                 '<div class="favdd-head"><input placeholder="Search favorites…"><div class="count"></div></div>' +
                 '<div class="favdd-body"></div>' +
-                '<div class="favdd-foot"><a id="favddManage">Manage all in Settings →</a></div>';
+                '<div class="favdd-foot"><a id="favddTagMode"></a> · <a id="favddTagAll">🏷 Tag all</a> · <a id="favddManage">Manage all in Settings →</a></div>';
             dd.querySelector('.favdd-head input').oninput = renderFavDropdown;
+            const tagMode = dd.querySelector('#favddTagMode');
+            tagMode.textContent = favAutoTagOn() ? '🏷 Auto-tag: AI' : '🏷 Auto-tag: manual';
+            tagMode.onclick = () => {
+                setFavAutoTag(!favAutoTagOn());
+                tagMode.textContent = favAutoTagOn() ? '🏷 Auto-tag: AI' : '🏷 Auto-tag: manual';
+                showFavoriteNotification(favAutoTagOn()
+                    ? 'Auto-tags on — AI refines site keywords as pages change'
+                    : 'Auto-tags off — only your manual tags are used');
+            };
+            dd.querySelector('#favddTagAll').onclick = () => {
+                let n = 0;
+                favorites.forEach(f => {
+                    if (!(f.autoTags || []).length) { f.autoTags = favAutoTags(f); f.taggedFor = f.title; n++; }
+                });
+                if (n) { saveFavorites(); renderFavDropdown(); favorites.forEach(enrichFavTags); }
+                showFavoriteNotification(n ? `Tagged ${n} favorites` : 'All favorites already tagged');
+            };
             dd.querySelector('#favddManage').onclick = () => {
                 setFavDropdownOpen(false);
                 showFavoritesManager();
@@ -2107,6 +2207,7 @@
             let s = 0;
             if (t.startsWith(q)) s += 60; else if (t.includes(q)) s += 30;
             if (u.includes(q)) s += 15;
+            if (favAllTags(fav).some(tag => tag.toLowerCase().includes(q))) s += 20;
             if ((fav.folder || '').toLowerCase().includes(q)) s += 5;
             if (s) s += (fav.pinned ? 25 : 0) + Math.min(fav.visitCount || 0, 20);
             return s;
@@ -2360,7 +2461,7 @@
                     fav.title.toLowerCase().includes(query) ||
                     fav.url.toLowerCase().includes(query) ||
                     (fav.folder && fav.folder.toLowerCase().includes(query)) ||
-                    (fav.tags && fav.tags.some(tag => tag.toLowerCase().includes(query)))
+                    favAllTags(fav).some(tag => tag.toLowerCase().includes(query))
                 );
                 
                 displayFilteredFavorites(filtered);

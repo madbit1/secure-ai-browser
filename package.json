@@ -1,6 +1,6 @@
 {
   "name": "secure-ai-browser",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "A sophisticated AI-powered secure browser with Tor integration, anti-tracking, encrypted vault, and adaptive protection.",
   "license": "MIT",
   "author": "Secure AI Browser contributors",

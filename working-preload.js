@@ -31,6 +31,8 @@ const browserAPI = {
     ipcRenderer.invoke('tor-auto-rotate', { enabled, intervalSec }),
   torAutoRotateStatus: () => ipcRenderer.invoke('tor-auto-rotate-status'),
   onFavDelete: (callback) => ipcRenderer.on('fav:delete', (e, url) => callback(url)),
+  favAiKeywords: (url, title) => ipcRenderer.invoke('ai:favKeywords', { url, title }),
+  onFavPageVisited: (callback) => ipcRenderer.on('fav-page-visited', (_e, p) => callback(p)),
   onTorStatusChanged: (callback) => ipcRenderer.on('tor-status-changed', (e, s) => callback(s)),
   onTorKillSwitch: (callback) => ipcRenderer.on('tor-kill-switch', (e, s) => callback(s)),
 

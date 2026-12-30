@@ -1315,6 +1315,11 @@ function createTab(url = '', container = 'default') {
   view.webContents.on('page-title-updated', (e, title) => {
     const t = tabs.find(x => x.view === view);
     if (t) { t.title = title; updateTabsList(); }
+    // Relay to the chrome — it refreshes auto-tags when a favorited
+    // site's title changes, keeping search keywords fresh.
+    if (t && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('fav-page-visited', { url: t.url || '', title: title || '' });
+    }
   });
 
   view.webContents.on('page-favicon-updated', (e, favicons) => {
@@ -2639,6 +2644,31 @@ async function aiEnrichScan(url, webContents) {
 ipcMain.handle('ai:status', async () => ({ ...(await ollamaProbe()), enabled: aiEnabled, model: aiModel }));
 
 ipcMain.handle('ai:setEnabled', (_e, on) => { aiEnabled = !!on; return aiEnabled; });
+
+// Keyword tags for favorites — the model summarizes a site into a few
+// search terms. Heuristics in the chrome still cover the AI-off path.
+ipcMain.handle('ai:favKeywords', async (_e, { url, title }) => {
+  if (!aiEnabled || !ollamaState.running || !aiModel) return { ok: false, tags: [] };
+  try {
+    const res = await axios.post(`${OLLAMA_URL}/api/generate`, {
+      model: aiModel,
+      prompt: 'List 4-8 short lowercase keyword tags describing what this ' +
+        'website is about, for bookmark search. Reply with ONLY a JSON ' +
+        'object: {"tags":["tag1","tag2"]}\nSite: ' + String(title || '').slice(0, 200) +
+        '\nURL: ' + String(url || '').slice(0, 300),
+      stream: false, format: 'json',
+      options: { num_predict: 80, num_ctx: 1024, temperature: 0 }
+    }, { timeout: 15000 });
+    const j = JSON.parse(res.data.response || '{}');
+    const tags = (Array.isArray(j.tags) ? j.tags : [])
+      .map(t => String(t).toLowerCase().trim())
+      .filter(t => /^[a-z0-9][a-z0-9-]{1,24}$/.test(t))
+      .slice(0, 8);
+    return { ok: true, tags };
+  } catch (e) {
+    return { ok: false, tags: [] };
+  }
+});
 
 ipcMain.handle('ai:setModel', async (_e, m) => {
   if (ollamaState.models.includes(m)) aiModel = m;
