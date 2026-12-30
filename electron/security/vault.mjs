@@ -278,6 +278,24 @@ export function createVaultApi({ dataDir }) {
       return { ok: true };
     },
 
+    // Total wipe: last resort when master password AND recovery
+    // credentials are all lost. Destroys entries, cards, verifiers and
+    // wraps — afterwards the vault can be initialized fresh. The UI must
+    // confirm explicitly before calling this.
+    resetVault: async () => {
+      const entries = db.data.vault_entries.length;
+      const cards = db.data.wallet_entries.length;
+      db.data.kv = {};
+      db.data.vault_entries = [];
+      db.data.wallet_entries = [];
+      unlockedKey = null;
+      walletKey = null;
+      if (vaultLockTimer) clearTimeout(vaultLockTimer);
+      if (walletLockTimer) clearTimeout(walletLockTimer);
+      await db.write();
+      return { ok: true, wipedEntries: entries, wipedCards: cards };
+    },
+
     requestPasswordReset: async () => {
       await init();
       const email = getKv('userEmail');

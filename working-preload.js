@@ -41,6 +41,7 @@ const browserAPI = {
   vaultInit: (masterPassword, email) => ipcRenderer.invoke('vault:init', { masterPassword, email }),
   vaultUnlock: (masterPassword) => ipcRenderer.invoke('vault:unlock', { masterPassword }),
   vaultLock: () => ipcRenderer.invoke('vault:lock'),
+  vaultResetVault: () => ipcRenderer.invoke('vault:resetVault'),
   vaultAdd: (entry) => ipcRenderer.invoke('vault:addEntry', entry),
   vaultList: () => ipcRenderer.invoke('vault:listEntries'),
   vaultDelete: (id) => ipcRenderer.invoke('vault:deleteEntry', id),

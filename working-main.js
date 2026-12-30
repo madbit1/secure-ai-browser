@@ -2219,6 +2219,11 @@ ipcMain.handle('vault:init', async (_e, { masterPassword, email }) =>
 ipcMain.handle('vault:unlock', async (_e, { masterPassword }) =>
   vaultUnlockCall('unlock', async () => (await getVault()).unlockVault({ masterPassword })));
 ipcMain.handle('vault:lock', async () => (await getVault()).lock());
+ipcMain.handle('vault:resetVault', async () => {
+  const r = await (await getVault()).resetVault();
+  vaultAlert('reset-vault', !!(r && r.ok));
+  return r;
+});
 ipcMain.handle('vault:addEntry', async (_e, entry) => (await getVault()).addEntry(entry));
 ipcMain.handle('vault:listEntries', async () => (await getVault()).listEntries());
 ipcMain.handle('vault:deleteEntry', async (_e, id) => (await getVault()).deleteEntry(id));

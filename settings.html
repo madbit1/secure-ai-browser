@@ -833,6 +833,15 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label" style="color:var(--warning)">⚠️ Vault reset</div>
+                            <div class="setting-description"><b>Last resort — total wipe.</b> If you lost the master password AND the recovery key, no credential can open the vault (that is the encryption doing its job). This deletes the entire vault — every password, card, verifier and wrap — so you can initialize a fresh one. There is no undo.</div>
+                        </div>
+                        <div>
+                            <button class="btn" style="background:#6e1f2d;color:#fff;" onclick="resetVault()">Reset vault…</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Quick Add Password</div>
                             <div class="setting-description">Add a new password entry</div>
                         </div>
@@ -2347,6 +2356,24 @@
             }
         }
         
+        async function resetVault() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultResetVault) { uiAlert('Vault unavailable'); return; }
+            const typed = await uiPrompt(
+                'This PERMANENTLY DELETES the whole vault — every password, card, recovery key and wrap slot. There is no undo.\n\nType RESET to confirm:', '', false);
+            if (typed !== 'RESET') { if (typed !== null) uiAlert('Reset cancelled — you must type RESET exactly.'); return; }
+            if (!(await uiConfirm('Really wipe the vault? After this you will set up a brand new one.'))) return;
+            const r = await api.vaultResetVault();
+            if (r && r.ok) {
+                vaultUnlocked = false; storedPasswords = [];
+                document.getElementById('vaultStatus').textContent = 'Not initialized';
+                document.getElementById('vaultStatus').className = 'status-indicator status-disconnected';
+                uiAlert(`Vault wiped (${r.wipedEntries} passwords, ${r.wipedCards} cards deleted).\n\nReload this page to create a fresh vault — choose a master password you will remember and SAVE the recovery key it shows you.`);
+            } else {
+                uiAlert((r && r.error) || 'Reset failed');
+            }
+        }
+
         function exportVault() {
             if (!vaultUnlocked) {
                 uiAlert('Please unlock vault first');
