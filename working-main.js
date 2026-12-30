@@ -432,6 +432,34 @@ function createWindow() {
   mainWindow.loadFile('working.html');
   attachInputHandlers(mainWindow.webContents);
 
+  // Electron's default Help submenu is EMPTY on Windows — populate it with
+  // the app's real help destinations instead.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      label: 'Help',
+      submenu: [
+        { label: 'Help & Guide', click: () => createTab('secure://settings#help') },
+        { label: 'Check for Updates', click: () => {
+            if (autoUpdater && app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
+            else dialog.showMessageBox(mainWindow, { message: 'Update checks only work in the installed build.' });
+          } },
+        { type: 'separator' },
+        { label: 'Privacy Policy', click: () => createTab('https://secure-ai-browser.hashpeekpower.workers.dev/privacy') },
+        { label: 'Source on GitHub', click: () => createTab('https://github.com/madbit1/secure-ai-browser') },
+        { type: 'separator' },
+        { label: 'About Secure AI Browser', click: () => dialog.showMessageBox(mainWindow, {
+            title: 'About',
+            message: `Secure AI Browser v${app.getVersion()}`,
+            detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}\nStylish Future Technologies`
+          }) }
+      ]
+    }
+  ]));
+
   // If chrome devtools ever gets opened docked (e.g. View → Toggle Developer
   // Tools remembers a docked mode) it splits the whole window and covers the
   // toolbar — force it into a detached window instead.
