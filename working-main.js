@@ -92,12 +92,26 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 // page area exactly. The view shares the page's coordinate space, so it
 // docks flush below the chrome and tracks resize/maximize automatically.
 let dtView = null;     // BrowserView hosting the devtools page
+let dtSep = null;      // thin splitter view between the page and devtools
 let dtAttached = null; // webContents whose devtools is currently docked
+let dtUserW = 0;       // user-dragged dock width (0 = auto)
 const DT_DOCK_W = 480;
+const DT_SEP_W = 8;    // splitter strip width — the visible separator
 function getDtView() {
   if (dtView) return dtView;
   dtView = new BrowserView({ webPreferences: { contextIsolation: true, sandbox: true } });
   return dtView;
+}
+function getDtSep() {
+  if (dtSep) return dtSep;
+  dtSep = new BrowserView({
+    webPreferences: {
+      preload: path.join(__dirname, 'devtools-splitter-preload.js'),
+      contextIsolation: true, sandbox: true
+    }
+  });
+  dtSep.webContents.loadFile(path.join(__dirname, 'devtools-splitter.html'));
+  return dtSep;
 }
 function dtDocked() {
   return !!(dtView && dtAttached && !dtAttached.isDestroyed());
@@ -116,24 +130,46 @@ function visibleContentSize() {
 }
 function dtDockWidth() {
   const w = mainWindow && !mainWindow.isDestroyed() ? visibleContentSize().w : 0;
+  if (dtUserW) return Math.min(dtUserW, Math.floor(w * 0.7));
   return Math.min(DT_DOCK_W, Math.max(260, Math.floor(w * 0.45)), Math.floor(w * 0.6));
 }
-// Position the devtools view over the right of the page area (below the
-// chrome) and shrink the active view to fit beside it — a real dock.
+// Position the splitter + devtools views over the right of the page area
+// (below the chrome) and shrink the active view to fit beside them.
 function dockDevTools() {
   if (!dtView || !mainWindow || mainWindow.isDestroyed()) return;
   const { w, h } = visibleContentSize();
   const top = chromeHeightPx + chromeSheetHeight;
   const dw = dtDockWidth();
+  const vh = Math.max(0, h - top);
   mainWindow.addBrowserView(dtView);
-  dtView.setBounds({ x: w - dw, y: top, width: dw, height: Math.max(0, h - top) });
-  mainWindow.setTopBrowserView(dtView); // stay above the page views
+  mainWindow.addBrowserView(getDtSep());
+  dtSep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
+  dtView.setBounds({ x: w - dw, y: top, width: dw, height: vh });
+  mainWindow.setTopBrowserView(dtSep);  // splitter on top of the page view
+  mainWindow.setTopBrowserView(dtView);
   layoutActiveView();
 }
 function undockDevTools() {
-  if (dtView && mainWindow && !mainWindow.isDestroyed()) mainWindow.removeBrowserView(dtView);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (dtView) mainWindow.removeBrowserView(dtView);
+    if (dtSep) mainWindow.removeBrowserView(dtSep);
+  }
   layoutActiveView(); // restore the view to full width
 }
+// Splitter drag: the strip's page captures the pointer and reports drag
+// state; the actual width is read from the live cursor position so the
+// dock edge tracks the mouse even outside the strip.
+ipcMain.on('dt-split-down', () => {});
+ipcMain.on('dt-split-move', () => {
+  if (!dtDocked() || !mainWindow || mainWindow.isDestroyed()) return;
+  const { w } = visibleContentSize();
+  const cb = mainWindow.getContentBounds();
+  const rightEdge = cb.x + w; // screen-space x of the dock's right edge (DIP)
+  const cur = screen.getCursorScreenPoint();
+  dtUserW = Math.max(200, Math.min(Math.round(rightEdge - cur.x), Math.floor(w * 0.7)));
+  dockDevTools();
+});
+ipcMain.on('dt-split-up', () => {});
 
 function attachInputHandlers(wc) {
   // All devtools render into dtView and dock inside the page area.
@@ -553,7 +589,7 @@ function layoutActiveView() {
   if (activeTabIndex >= 0 && tabs[activeTabIndex] && mainWindow) {
     const bounds = mainWindow.getContentBounds();
     const y = chromeHeightPx + chromeSheetHeight;
-    const dockedW = dtDocked() ? dtDockWidth() : 0; // devtools view takes the right slice
+    const dockedW = dtDocked() ? dtDockWidth() + DT_SEP_W : 0; // dock + splitter take the right slice
     // While docked, match the devtools view's visible-width basis so the
     // page's right edge meets the dock's left edge exactly (even maximized)
     const baseW = dockedW ? visibleContentSize().w : bounds.width;

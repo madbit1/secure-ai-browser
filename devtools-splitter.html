@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  #sep {
+    position: fixed; inset: 0;
+    cursor: col-resize;
+    background: #3c4043;
+    border-left: 1px solid #5f6368;
+    box-sizing: border-box;
+  }
+  #sep:hover, #sep.drag { background: #5f6368; }
+</style>
+</head>
+<body>
+<div id="sep"></div>
+<script>
+  const s = document.getElementById('sep');
+  s.addEventListener('pointerdown', e => {
+    s.setPointerCapture(e.pointerId);
+    s.classList.add('drag');
+    window.dtSplit && dtSplit.down();
+  });
+  s.addEventListener('pointermove', e => {
+    if (e.buttons & 1) window.dtSplit && dtSplit.move();
+  });
+  const end = () => { s.classList.remove('drag'); window.dtSplit && dtSplit.up(); };
+  s.addEventListener('pointerup', end);
+  s.addEventListener('pointercancel', end);
+</script>
+</body>
+</html>
