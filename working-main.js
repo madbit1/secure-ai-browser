@@ -86,14 +86,29 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 
 // Keyboard shortcuts + context menu for a given webContents (tab views and
 // the chrome window itself). Both are gated by the persisted settings.
-// Detached devtools windows docked against the browser's right edge.
-// Tracked so they follow the window when it moves/resizes, and the browser
-// gets its width back when the last one closes.
-const dtSnapped = new Map(); // devtools BrowserWindow -> browser bounds before shrink
+// Detached devtools renders inside a BrowserWindow WE own (setDevTools-
+// WebContents) — Chromium's own devtools window isn't reachable via
+// BrowserWindow APIs at all (fromWebContents maps it back to mainWindow).
+// parent: mainWindow makes it an owned window: stays above the browser and
+// minimizes with it, without the clipping setParentWindow causes.
+let dtHost = null;
+let dtAttached = null; // webContents currently using the host
+const dtSnapped = new Map(); // dtHost -> browser bounds before shrink
+function getDtHost() {
+  if (dtHost && !dtHost.isDestroyed()) return dtHost;
+  dtHost = new BrowserWindow({
+    width: 480, height: 800, show: false, autoHideMenuBar: true,
+    parent: mainWindow,
+    title: 'Developer Tools'
+  });
+  dtHost.on('close', e => {
+    e.preventDefault(); // reuse the window — hide and end the devtools session
+    if (dtAttached && !dtAttached.isDestroyed()) dtAttached.closeDevTools();
+    dtHost.hide();
+  });
+  return dtHost;
+}
 function snapDevToolsWindow(win) {
-  // NOTE: don't setParentWindow — on Windows it makes the window a real
-  // child, clipped to the parent's client area, so it "falls behind".
-  // moveTop-on-focus keeps it above the browser without that.
   const apply = () => {
     if (win.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMaximized()) {
@@ -105,30 +120,24 @@ function snapDevToolsWindow(win) {
     const mb = mainWindow.getBounds();
     const wa = screen.getDisplayMatching(mb).workArea;
     const rightSpace = wa.x + wa.width - (mb.x + mb.width);
-    if (rightSpace >= 420) {
+    if (rightSpace >= 300) {
       dtSnapped.set(win, null);
       win.setBounds({ x: mb.x + mb.width, y: mb.y, width: rightSpace, height: mb.height });
     } else {
-      // No room beside the browser — take ~40% of its width so it reads as docked
-      const dw = Math.max(420, Math.floor(mb.width * 0.4));
-      if (mb.width - dw < 500) return; // browser too small to split — float instead
+      // No room beside the browser — take ~40% of its width so it reads as
+      // docked. Thresholds are DIP, not physical pixels: on 150%-scaled
+      // displays a 1200px window is only ~800 DIP, so keep them small.
+      const dw = Math.min(Math.max(300, Math.floor(mb.width * 0.4)), mb.width - 420);
+      if (dw < 240) return; // browser genuinely too small to split — float instead
       if (!dtSnapped.has(win)) dtSnapped.set(win, { ...mb });
       mainWindow.setBounds({ x: mb.x, y: mb.y, width: mb.width - dw, height: mb.height });
       win.setBounds({ x: mb.x + mb.width - dw, y: mb.y, width: dw, height: mb.height });
     }
+    if (!win.isVisible()) win.showInactive();
   };
   apply();
-  // Chromium re-applies the devtools window's remembered bounds repeatedly
-  // while it loads — re-assert ours several times until it settles.
-  [250, 600, 1200].forEach(ms => setTimeout(apply, ms));
-  setTimeout(() => { if (!win.isDestroyed()) win.moveTop(); }, 300);
-  win.on('closed', () => {
-    const restore = dtSnapped.get(win);
-    dtSnapped.delete(win);
-    if (restore && dtSnapped.size === 0 && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.setBounds(restore);
-    }
-  });
+  // Re-assert while the window settles so it always OPENS snapped.
+  [250, 600].forEach(ms => setTimeout(apply, ms));
 }
 function resnapDevToolsWindows() {
   if (!dtSnapped.size || !mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized()) return;
@@ -145,10 +154,19 @@ function attachInputHandlers(wc) {
   // browser so it always stays on top of our window, and snap it flush to
   // the browser's right edge like a docked panel. (Docked devtools has no
   // window; fromWebContents returns null and this is skipped.)
+  // Detached devtools render into dtHost — snapped to the browser's right.
+  const host = getDtHost();
+  wc.setDevToolsWebContents(host.webContents);
   wc.on('devtools-opened', () => {
-    const dtwc = wc.devToolsWebContents;
-    const win = dtwc && BrowserWindow.fromWebContents(dtwc);
-    if (win && win !== mainWindow) snapDevToolsWindow(win);
+    dtAttached = wc;
+    snapDevToolsWindow(host);
+  });
+  wc.on('devtools-closed', () => {
+    const restore = dtSnapped.get(host);
+    dtSnapped.delete(host);
+    if (restore && mainWindow && !mainWindow.isDestroyed()) mainWindow.setBounds(restore);
+    if (dtHost && !dtHost.isDestroyed()) dtHost.hide();
+    dtAttached = null;
   });
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
