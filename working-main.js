@@ -323,6 +323,13 @@ ipcMain.handle('zoom:reset', () => {
   if (t) { t.view.webContents.setZoomFactor(appSettings.pageZoom || 1); notifyZoomLevel(); }
 });
 
+// Last real user gesture per webContents — powers the popup allow rule
+// (OAuth "Sign in with X" opens a window on click; ad popups fire from
+// timers/scripts with no gesture). DOM listeners in the page preloads
+// report gestures — before-input-event doesn't reliably cover mouse.
+const lastGesture = new Map(); // wc.id -> ms
+ipcMain.handle('user-gesture', (e) => { lastGesture.set(e.sender.id, Date.now()); });
+
 function attachInputHandlers(wc) {
   // All devtools render into dtView and dock inside the page area.
   const host = getDtView();
@@ -337,6 +344,9 @@ function attachInputHandlers(wc) {
     undockDevTools();
   });
   wc.on('before-input-event', (e, input) => {
+    if (input.type === 'mouseDown' || input.type === 'keyDown') {
+      lastGesture.set(wc.id, Date.now());
+    }
     if (input.type !== 'keyDown') return;
     const ctrl = input.control || input.meta;
     const key = (input.key || '').toLowerCase();
@@ -979,20 +989,72 @@ function createTab(url = '', container = 'default') {
   // a page must not be able to window.open a file:/javascript:/data: URL
   // into a full browser tab.
   view.webContents.setWindowOpenHandler(({ url, disposition }) => {
-    // Pop-up blocking: window.open-style new windows are denied outright
-    // (real popups); foreground/background-tab dispositions are genuine
-    // link navigations and still open as tabs.
+    // Pop-up blocking with a user-gesture exception: script/timer-driven
+    // popups (no recent input) are still denied — but a popup fired within
+    // ~2.5s of a click/keypress is user-initiated (OAuth "Sign in with X",
+    // share dialogs) and must become a REAL window: swapping it for a tab
+    // breaks the window.opener channel those flows complete through.
     if (appSettings.blockPopups && disposition === 'new-window') {
-      if (mainWindow) {
-        mainWindow.webContents.send('sec-event', {
-          kind: 'info', type: 'info',
-          message: `🚫 Pop-up blocked${/^https?:/i.test(url) ? ' — ' + url.slice(0, 80) : ''}`
-        });
+      const gestured = Date.now() - (lastGesture.get(view.webContents.id) || 0) < 2500;
+      if (!gestured || !/^https?:/i.test(url)) {
+        if (mainWindow) {
+          mainWindow.webContents.send('sec-event', {
+            kind: 'info', type: 'info',
+            message: `🚫 Pop-up blocked${/^https?:/i.test(url) ? ' — ' + url.slice(0, 80) : ''}`
+          });
+        }
+        return { action: 'deny' };
       }
-      return { action: 'deny' };
+      // NOTE: Electron 31 + BrowserView opener: ANY webPreferences override
+      // here makes window.open() return null, and the allowed child always
+      // gets window.opener = null (separate process). The real opener is
+      // bridged manually — see did-create-window below, which shims
+      // window.opener.postMessage and relays it to this webContents.
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: { fullscreenable: false, parent: mainWindow }
+      };
     }
     if (/^https?:/i.test(url)) createTab(url);
     return { action: 'deny' }; // Deny the new window, we created a tab instead
+  });
+
+  // OAuth popup bridge: popups allowed above are real windows but Electron
+  // leaves window.opener null (BrowserView opener lives in another process).
+  // Inject a window.opener shim that relays postMessage back here via a
+  // console-message side channel; the page preload re-dispatches it as a
+  // real MessageEvent so "Sign in with X" flows complete.
+  view.webContents.on('did-create-window', (childWin) => {
+    const openerWc = view.webContents;
+    const childWc = childWin.webContents;
+    const SHIM = `(() => {
+      if (window.__sabOpener || window.opener !== null) return;
+      const shim = {
+        postMessage(data, targetOrigin) {
+          try { console.log('@@sab-opener@@' + JSON.stringify({ d: data, o: String(targetOrigin || '*') })); } catch (e) {}
+        },
+        close() { try { window.close(); } catch (e) {} },
+        focus() {}, blur() {},
+        closed: false
+      };
+      window.__sabOpener = shim;
+      try { Object.defineProperty(window, 'opener', { configurable: true, get: () => window.__sabOpener }); }
+      catch (e) { try { window.opener = shim; } catch (e2) {} }
+    })()`;
+    const inject = () => childWc.executeJavaScript(SHIM).catch(() => {});
+    childWc.on('did-frame-navigate', (_e, _u, _c, _s, isMainFrame) => { if (isMainFrame) inject(); });
+    childWc.on('dom-ready', inject);
+    childWc.on('console-message', (_e, _level, message) => {
+      if (typeof message !== 'string' || !message.startsWith('@@sab-opener@@')) return;
+      try {
+        const { d, o } = JSON.parse(message.slice('@@sab-opener@@'.length));
+        let origin = '*';
+        try { origin = new URL(childWc.getURL()).origin; } catch (e) {}
+        if (!openerWc.isDestroyed()) {
+          openerWc.send('popup-msg', { data: d, targetOrigin: o, origin });
+        }
+      } catch (e) {}
+    });
   });
 
   // Pre-navigation threat gate: every http(s) navigation is intercepted,
