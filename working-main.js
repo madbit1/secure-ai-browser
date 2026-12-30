@@ -2092,13 +2092,13 @@ ipcMain.handle('reorder-tab', (_e, { from, to }) => {
 // chrome-overlay it resizes the view instead of hiding it.
 ipcMain.handle('chrome-sheet', (_e, px) => {
   chromeSheetHeight = Math.max(0, Math.min(400, Number(px) || 0));
-  if (chromeOverlay === 0) layoutActiveView();
+  if (chromeOverlay === 0) { layoutActiveView(); if (dtDocked()) dockDevTools(); }
   return chromeSheetHeight;
 });
 
 ipcMain.handle('chrome-height', (_e, px) => {
   chromeHeightPx = Math.max(60, Math.min(500, Number(px) || 140));
-  if (chromeOverlay === 0) layoutActiveView();
+  if (chromeOverlay === 0) { layoutActiveView(); if (dtDocked()) dockDevTools(); }
   return chromeHeightPx;
 });
 
