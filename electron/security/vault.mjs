@@ -5,8 +5,14 @@ import { Low } from 'lowdb';
 import { JSONFile } from 'lowdb/node';
 import { nanoid } from 'nanoid';
 
-function deriveKeyFromPassword(password, salt) {
-  return crypto.pbkdf2Sync(password, salt, 120000, 32, 'sha512');
+// Iterations are stamped per credential: verifiers carry "iter$b64",
+// wrap slots get a sibling "<name>Iter" kv entry. Unstamped values were
+// written at the legacy count — never assume, always pass iter explicitly.
+const KDF_ITERS = 300000;        // OWASP-current for PBKDF2-HMAC-SHA512
+const KDF_ITERS_LEGACY = 120000; // pre-bump vaults
+
+function deriveKeyFromPassword(password, salt, iter) {
+  return crypto.pbkdf2Sync(password, salt, iter, 32, 'sha512');
 }
 
 function encryptJson(obj, key) {
@@ -58,13 +64,33 @@ export function createVaultApi({ dataDir }) {
   let walletKey = null;
   let walletLockTimer = null;
 
+  // Iteration stamp helpers — reads default to the legacy count so
+  // pre-bump vaults keep working; writes always stamp KDF_ITERS.
+  const iterOf = (name) => Number(getKv(name + 'Iter')) || KDF_ITERS_LEGACY;
+  const verifierValue = (secret, vsalt) =>
+    `${KDF_ITERS}$` + deriveKeyFromPassword(secret, vsalt, KDF_ITERS).toString('base64');
+  const verifierMatches = (cand, vsalt, stored) => {
+    const s = String(stored || '');
+    const m = /^(\d+)\$(.+)$/.exec(s);
+    const guess = deriveKeyFromPassword(cand, vsalt, m ? Number(m[1]) : KDF_ITERS_LEGACY).toString('base64');
+    return guess === (m ? m[2] : s);
+  };
+  const wrapKeyFor = (label, vsalt, wrapName) =>
+    deriveKeyFromPassword(label, vsalt, iterOf(wrapName));
+  async function writeWrap(name, payloadB64, wrapKey) {
+    await setKv(name, encryptJson({ k: payloadB64 }, wrapKey));
+    await setKv(name + 'Iter', String(KDF_ITERS));
+  }
+
   // Unlock with a recovery credential — the recovery passkey OR a revocable
   // email code. Both verify against PBKDF2 verifiers under the stable
   // verifier salt and unwrap the data key from their own wrap slot; the
   // codes themselves are never stored.
   async function unlockWithPassword(masterPassword) {
     const salt = Buffer.from(getKv('salt'), 'base64');
-    const mk = deriveKeyFromPassword(masterPassword, salt);
+    // The wrap's own iteration stamp decides the derivation — the master
+    // wrap may have been written at a different count than other slots.
+    const mk = deriveKeyFromPassword(masterPassword, salt, iterOf('masterWrap'));
     try {
       const mw = getKv('masterWrap');
       if (mw) {
@@ -97,17 +123,17 @@ export function createVaultApi({ dataDir }) {
     }
     const cand = String(secretKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
     if (!cand) return { ok: false, error: 'Invalid recovery key' };
-    const guess = deriveKeyFromPassword(cand, vsalt).toString('base64');
     let wrap = null;
     let wrapLabel = null;
-    if (guess === getKv('secretKeyVerifier')) {
-      wrap = getKv('recoveryWrap'); wrapLabel = 'recovery:' + cand;
-    } else if (guess === getKv('emailCodeVerifier')) {
-      wrap = getKv('emailCodeWrap'); wrapLabel = 'emailcode:' + cand;
+    let wrapName = null;
+    if (verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
+      wrapName = 'recoveryWrap'; wrap = getKv(wrapName); wrapLabel = 'recovery:' + cand;
+    } else if (verifierMatches(cand, vsalt, getKv('emailCodeVerifier'))) {
+      wrapName = 'emailCodeWrap'; wrap = getKv(wrapName); wrapLabel = 'emailcode:' + cand;
     }
     if (!wrap) return { ok: false, error: 'Invalid recovery key' };
     try {
-      const rk = deriveKeyFromPassword(wrapLabel, vsalt);
+      const rk = wrapKeyFor(wrapLabel, vsalt, wrapName);
       const payload = decryptJson(wrap, rk);
       unlockedKey = Buffer.from(payload.k, 'base64');
       armVaultLock();
@@ -141,9 +167,9 @@ export function createVaultApi({ dataDir }) {
     const plain = getKv('secretKey');
     if (!plain) return { ok: true, migrated: false };
     const vsalt = Buffer.from(getKv('vsalt'), 'base64');
-    await setKv('secretKeyVerifier', deriveKeyFromPassword(plain, vsalt).toString('base64'));
-    const rk = deriveKeyFromPassword('recovery:' + plain, vsalt);
-    await setKv('recoveryWrap', encryptJson({ k: unlockedKey.toString('base64') }, rk));
+    await setKv('secretKeyVerifier', verifierValue(plain, vsalt));
+    const rk = deriveKeyFromPassword('recovery:' + plain, vsalt, KDF_ITERS);
+    await writeWrap('recoveryWrap', unlockedKey.toString('base64'), rk);
     delete db.data.kv['secretKey'];
     await db.write();
     return { ok: true, migrated: true };
@@ -179,7 +205,7 @@ export function createVaultApi({ dataDir }) {
       const salt = crypto.randomBytes(32);
       const vsalt = crypto.randomBytes(32);
       const key = crypto.randomBytes(32); // data key — encrypts entries; never changes
-      const mk = deriveKeyFromPassword(masterPassword, salt);
+      const mk = deriveKeyFromPassword(masterPassword, salt, KDF_ITERS);
       const secretKey = crypto.randomBytes(32).toString('hex');
       await setKv('salt', salt.toString('base64'));
       await setKv('vsalt', vsalt.toString('base64'));
@@ -188,10 +214,10 @@ export function createVaultApi({ dataDir }) {
       // key; each credential — master password, recovery key, email code —
       // gets a verifier (PBKDF2 under stable vsalt) plus a wrap slot holding
       // the data key. Rotating one credential never orphans the others.
-      await setKv('secretKeyVerifier', deriveKeyFromPassword(secretKey, vsalt).toString('base64'));
-      const rk = deriveKeyFromPassword('recovery:' + secretKey, vsalt);
-      await setKv('recoveryWrap', encryptJson({ k: key.toString('base64') }, rk));
-      await setKv('masterWrap', encryptJson({ k: key.toString('base64') }, mk));
+      await setKv('secretKeyVerifier', verifierValue(secretKey, vsalt));
+      const rk = deriveKeyFromPassword('recovery:' + secretKey, vsalt, KDF_ITERS);
+      await writeWrap('recoveryWrap', key.toString('base64'), rk);
+      await writeWrap('masterWrap', key.toString('base64'), mk);
       const checkCipher = encryptJson({ ok: true }, key);
       await setKv('check', checkCipher);
       unlockedKey = key;
@@ -275,9 +301,9 @@ export function createVaultApi({ dataDir }) {
       if (!unlocked.ok) return { ok: false, error: 'Invalid secret key' };
       if (!newMasterPassword || newMasterPassword.length < 10) return { ok: false, error: 'New password too short' };
       const salt = crypto.randomBytes(32);
-      const mk = deriveKeyFromPassword(newMasterPassword, salt);
+      const mk = deriveKeyFromPassword(newMasterPassword, salt, KDF_ITERS);
       await setKv('salt', salt.toString('base64'));
-      await setKv('masterWrap', encryptJson({ k: unlockedKey.toString('base64') }, mk));
+      await writeWrap('masterWrap', unlockedKey.toString('base64'), mk);
       await setKv('check', encryptJson({ ok: true }, unlockedKey));
       armVaultLock();
       return { ok: true };
@@ -294,25 +320,28 @@ export function createVaultApi({ dataDir }) {
       if (!vsaltB64) return { ok: false, error: 'Vault not initialized' };
       const vsalt = Buffer.from(vsaltB64, 'base64');
       const code = crypto.randomBytes(32).toString('hex');
-      const ek = deriveKeyFromPassword('emailcode:' + code, vsalt);
+      const ek = deriveKeyFromPassword('emailcode:' + code, vsalt, KDF_ITERS);
       if (getKv('twoFactor')) {
         // Under 2FA the email slot wraps share B, and the emergency wrap
         // pairs this code with the recovery key — the recovery key must be
         // re-entered to rebuild both.
         const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-        const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
-        if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+        if (!verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
           return { ok: false, error: 'Two-factor enabled — enter your recovery key to rotate the code' };
         }
-        const dkB = unwrapShare(getKv('recoveryWrap'), rk);
+        // Opening the existing recovery wrap uses ITS iteration stamp;
+        // the new emergency wrap is built from fresh-stamp derivations.
+        const rkOpen = wrapKeyFor('recovery:' + cand, vsalt, 'recoveryWrap');
+        const dkB = unwrapShare(getKv('recoveryWrap'), rkOpen);
         if (!dkB) return { ok: false, error: 'Recovery share unreadable' };
-        await setKv('emailCodeVerifier', deriveKeyFromPassword(code, vsalt).toString('base64'));
-        await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
-        await setKv('emergencyWrap', encryptJson({ k: unlockedKey.toString('base64') }, combineWrapKeys(rk, ek)));
+        const rkNew = deriveKeyFromPassword('recovery:' + cand, vsalt, KDF_ITERS);
+        await setKv('emailCodeVerifier', verifierValue(code, vsalt));
+        await writeWrap('emailCodeWrap', dkB.toString('base64'), ek);
+        await writeWrap('emergencyWrap', unlockedKey.toString('base64'), combineWrapKeys(rkNew, ek));
         return { ok: true, emailCode: code };
       }
-      await setKv('emailCodeVerifier', deriveKeyFromPassword(code, vsalt).toString('base64'));
-      await setKv('emailCodeWrap', encryptJson({ k: unlockedKey.toString('base64') }, ek));
+      await setKv('emailCodeVerifier', verifierValue(code, vsalt));
+      await writeWrap('emailCodeWrap', unlockedKey.toString('base64'), ek);
       return { ok: true, emailCode: code };
     },
 
@@ -320,11 +349,13 @@ export function createVaultApi({ dataDir }) {
       await init();
       delete db.data.kv['emailCodeVerifier'];
       delete db.data.kv['emailCodeWrap'];
+      delete db.data.kv['emailCodeWrapIter'];
       if (getKv('twoFactor')) {
         // The pairwise emergency wrap can't be rebuilt with one half —
         // the two-secret reset path is unavailable until a new code is
         // generated (which requires the recovery key).
         delete db.data.kv['emergencyWrap'];
+        delete db.data.kv['emergencyWrapIter'];
       }
       await db.write();
       return { ok: true };
@@ -361,27 +392,30 @@ export function createVaultApi({ dataDir }) {
       if (!getKv('emailCodeWrap')) return { ok: false, error: 'Generate an email code first' };
       const salt = Buffer.from(getKv('salt'), 'base64');
       const vsalt = Buffer.from(getKv('vsalt'), 'base64');
-      const mk = deriveKeyFromPassword(masterPassword, salt);
+      // Verify the master password against the EXISTING wrap (its own
+      // stamp), then rebuild all shares at the current iteration count.
+      const mkOpen = deriveKeyFromPassword(masterPassword, salt, iterOf('masterWrap'));
       try {
-        const cur = decryptJson(getKv('masterWrap'), mk);
+        const cur = decryptJson(getKv('masterWrap'), mkOpen);
         if (Buffer.from(cur.k, 'base64').toString('hex') !== unlockedKey.toString('hex')) throw new Error('bad');
       } catch (e) { return { ok: false, error: 'Invalid master password' }; }
       const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+      if (!verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
         return { ok: false, error: 'Invalid recovery key' };
       }
       const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-      if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) {
+      if (!verifierMatches(ecand, vsalt, getKv('emailCodeVerifier'))) {
         return { ok: false, error: 'Invalid email code' };
       }
-      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
-      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt);
+      const mk = deriveKeyFromPassword(masterPassword, salt, KDF_ITERS);
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt, KDF_ITERS);
+      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt, KDF_ITERS);
       const dkB = crypto.randomBytes(32);
       const dkA = xorKeys(unlockedKey, dkB);
-      await setKv('masterWrap', encryptJson({ k: dkA.toString('base64') }, mk));
-      await setKv('recoveryWrap', encryptJson({ k: dkB.toString('base64') }, rk));
-      await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
-      await setKv('emergencyWrap', encryptJson({ k: unlockedKey.toString('base64') }, combineWrapKeys(rk, ek)));
+      await writeWrap('masterWrap', dkA.toString('base64'), mk);
+      await writeWrap('recoveryWrap', dkB.toString('base64'), rk);
+      await writeWrap('emailCodeWrap', dkB.toString('base64'), ek);
+      await writeWrap('emergencyWrap', unlockedKey.toString('base64'), combineWrapKeys(rk, ek));
       await setKv('twoFactor', '1');
       return { ok: true };
     },
@@ -392,31 +426,33 @@ export function createVaultApi({ dataDir }) {
       if (!getKv('twoFactor')) return { ok: false, error: 'Two-factor not enabled' };
       const salt = Buffer.from(getKv('salt'), 'base64');
       const vsalt = Buffer.from(getKv('vsalt'), 'base64');
-      const mk = deriveKeyFromPassword(masterPassword, salt);
+      const mkOpen = deriveKeyFromPassword(masterPassword, salt, iterOf('masterWrap'));
       const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
       const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+      if (!verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
         return { ok: false, error: 'Invalid recovery key' };
       }
-      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
-      const ek = getKv('emailCodeVerifier')
+      const ekOpen = getKv('emailCodeVerifier')
         ? (() => {
-            if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) return null;
-            return deriveKeyFromPassword('emailcode:' + ecand, vsalt);
+            if (!verifierMatches(ecand, vsalt, getKv('emailCodeVerifier'))) return null;
+            return wrapKeyFor('emailcode:' + ecand, vsalt, 'emailCodeWrap');
           })()
         : null;
-      const dkA = unwrapShare(getKv('masterWrap'), mk);
+      const dkA = unwrapShare(getKv('masterWrap'), mkOpen);
       if (!dkA) return { ok: false, error: 'Invalid master password' };
       let dk = unlockedKey;
-      if (ek) {
-        const dkB = unwrapShare(getKv('emailCodeWrap'), ek);
+      if (ekOpen) {
+        const dkB = unwrapShare(getKv('emailCodeWrap'), ekOpen);
         if (dkB) dk = xorKeys(dkA, dkB);
       }
       try { decryptJson(getKv('check'), dk); } catch (e) { return { ok: false, error: 'Credential mismatch' }; }
-      // Re-wrap the FULL data key under every surviving slot
-      await setKv('masterWrap', encryptJson({ k: dk.toString('base64') }, mk));
-      await setKv('recoveryWrap', encryptJson({ k: dk.toString('base64') }, rk));
-      if (ek) await setKv('emailCodeWrap', encryptJson({ k: dk.toString('base64') }, ek));
+      // Re-wrap the FULL data key under every surviving slot — fresh stamps
+      const mk = deriveKeyFromPassword(masterPassword, salt, KDF_ITERS);
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt, KDF_ITERS);
+      const ek = ekOpen && deriveKeyFromPassword('emailcode:' + ecand, vsalt, KDF_ITERS);
+      await writeWrap('masterWrap', dk.toString('base64'), mk);
+      await writeWrap('recoveryWrap', dk.toString('base64'), rk);
+      if (ek) await writeWrap('emailCodeWrap', dk.toString('base64'), ek);
       delete db.data.kv['twoFactor'];
       delete db.data.kv['emergencyWrap'];
       await db.write();
@@ -432,15 +468,15 @@ export function createVaultApi({ dataDir }) {
       if (!getKv('twoFactor')) return unlockWithPassword(masterPassword);
       const salt = Buffer.from(saltB64, 'base64');
       const vsalt = Buffer.from(getKv('vsalt') || saltB64, 'base64');
-      const dkA = unwrapShare(getKv('masterWrap'), deriveKeyFromPassword(masterPassword, salt));
+      const dkA = unwrapShare(getKv('masterWrap'),
+        deriveKeyFromPassword(masterPassword, salt, iterOf('masterWrap')));
       if (!dkA) return { ok: false, error: 'Invalid master password' };
       const cand = String(second || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-      const guess = deriveKeyFromPassword(cand, vsalt).toString('base64');
       let dkB = null;
-      if (guess === getKv('secretKeyVerifier')) {
-        dkB = unwrapShare(getKv('recoveryWrap'), deriveKeyFromPassword('recovery:' + cand, vsalt));
-      } else if (guess === getKv('emailCodeVerifier')) {
-        dkB = unwrapShare(getKv('emailCodeWrap'), deriveKeyFromPassword('emailcode:' + cand, vsalt));
+      if (verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
+        dkB = unwrapShare(getKv('recoveryWrap'), wrapKeyFor('recovery:' + cand, vsalt, 'recoveryWrap'));
+      } else if (verifierMatches(cand, vsalt, getKv('emailCodeVerifier'))) {
+        dkB = unwrapShare(getKv('emailCodeWrap'), wrapKeyFor('emailcode:' + cand, vsalt, 'emailCodeWrap'));
       }
       if (!dkB) return { ok: false, error: 'Invalid second credential' };
       const dk = xorKeys(dkA, dkB);
@@ -459,25 +495,29 @@ export function createVaultApi({ dataDir }) {
       const vsalt = Buffer.from(getKv('vsalt') || getKv('salt'), 'base64');
       const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
       const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
-      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+      if (!verifierMatches(cand, vsalt, getKv('secretKeyVerifier'))) {
         return { ok: false, error: 'Invalid recovery key' };
       }
-      if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) {
+      if (!verifierMatches(ecand, vsalt, getKv('emailCodeVerifier'))) {
         return { ok: false, error: 'Invalid email code' };
       }
-      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
-      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt);
-      const dk = unwrapShare(getKv('emergencyWrap'), combineWrapKeys(rk, ek));
+      // The emergency wrap's own stamp decides both halves' derivations.
+      const emergIter = iterOf('emergencyWrap');
+      const rkOpen = deriveKeyFromPassword('recovery:' + cand, vsalt, emergIter);
+      const ekOpen = deriveKeyFromPassword('emailcode:' + ecand, vsalt, emergIter);
+      const dk = unwrapShare(getKv('emergencyWrap'), combineWrapKeys(rkOpen, ekOpen));
       if (!dk) return { ok: false, error: 'Unable to recover vault' };
       const salt = crypto.randomBytes(32);
-      const mk = deriveKeyFromPassword(newMasterPassword, salt);
+      const mk = deriveKeyFromPassword(newMasterPassword, salt, KDF_ITERS);
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt, KDF_ITERS);
+      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt, KDF_ITERS);
       const dkB = crypto.randomBytes(32);
       const dkA = xorKeys(dk, dkB);
       await setKv('salt', salt.toString('base64'));
-      await setKv('masterWrap', encryptJson({ k: dkA.toString('base64') }, mk));
-      await setKv('recoveryWrap', encryptJson({ k: dkB.toString('base64') }, rk));
-      await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
-      await setKv('emergencyWrap', encryptJson({ k: dk.toString('base64') }, combineWrapKeys(rk, ek)));
+      await writeWrap('masterWrap', dkA.toString('base64'), mk);
+      await writeWrap('recoveryWrap', dkB.toString('base64'), rk);
+      await writeWrap('emailCodeWrap', dkB.toString('base64'), ek);
+      await writeWrap('emergencyWrap', dk.toString('base64'), combineWrapKeys(rk, ek));
       await setKv('check', encryptJson({ ok: true }, dk));
       unlockedKey = dk;
       armVaultLock();
@@ -517,8 +557,9 @@ export function createVaultApi({ dataDir }) {
       }
       if (getKv('wallet_salt')) return { ok: false, error: 'Wallet already initialized' };
       const salt = crypto.randomBytes(32);
-      const key = deriveKeyFromPassword(walletPassword, salt);
+      const key = deriveKeyFromPassword(walletPassword, salt, KDF_ITERS);
       await setKv('wallet_salt', salt.toString('base64'));
+      await setKv('walletIter', String(KDF_ITERS));
       await setKv('wallet_check', encryptJson({ ok: true }, key));
       walletKey = key;
       armWalletLock();
@@ -530,7 +571,7 @@ export function createVaultApi({ dataDir }) {
       const saltB64 = getKv('wallet_salt');
       if (!saltB64) return { ok: false, error: 'Wallet not initialized' };
       const salt = Buffer.from(saltB64, 'base64');
-      const key = deriveKeyFromPassword(walletPassword, salt);
+      const key = deriveKeyFromPassword(walletPassword, salt, iterOf('wallet'));
       try {
         const res = decryptJson(getKv('wallet_check'), key);
         if (res && res.ok) {
@@ -586,7 +627,7 @@ export function createVaultApi({ dataDir }) {
       const saltB64 = getKv('wallet_salt');
       if (!saltB64) return { ok: false, error: 'Wallet not initialized' };
       const salt = Buffer.from(saltB64, 'base64');
-      const key = deriveKeyFromPassword(walletPassword || '', salt);
+      const key = deriveKeyFromPassword(walletPassword || '', salt, iterOf('wallet'));
       try {
         decryptJson(getKv('wallet_check'), key);
       } catch (e) {
