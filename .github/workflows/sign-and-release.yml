@@ -1,20 +1,28 @@
-# Build the Windows installer and sign it with SignPath (free for OSS).
+# Build the Windows installer and sign it — Azure Trusted Signing when
+# configured, SignPath if its secrets exist, otherwise unsigned.
 #
-# Prerequisites — all done on YOUR accounts, none can be done in-repo:
-#   1. This repo must be PUBLIC on GitHub (SignPath OSS requirement).
-#   2. MIT LICENSE is already in the repo root (SignPath requires an
-#      OSI-approved license).
-#   3. Apply at https://signpath.io — free OSS subscription, they review
-#      the project (usually a few days).
-#   4. In SignPath: create a Project + "release-signing" policy, then add
-#      these repo secrets (Settings → Secrets → Actions):
-#        SIGNPATH_API_TOKEN            — API token from SignPath
-#        SIGNPATH_ORGANIZATION_ID      — your org UUID
-#        SIGNPATH_PROJECT_SLUG         — project slug
-#        SIGNPATH_SIGNING_POLICY_SLUG  — e.g. "release-signing"
+# === Azure Trusted Signing setup (all on YOUR Azure account) ============
+#   1. Azure subscription → create a "Trusted Signing" account
+#      (~$10/mo). Pick a region; the endpoint is region-specific
+#      (e.g. https://eus2.codesigning.azure.net/).
+#   2. Complete Identity Validation (individual or org — a few days).
+#   3. Create a certificate profile (Public Trust).
+#   4. Entra → App registrations → new app → Certificates & secrets →
+#      new client secret. Under the Trusted Signing account →
+#      Access control → add role "Trusted Signing Certificate Profile
+#      Signer" for that app registration.
+#   5. Repo secrets (Settings → Secrets → Actions):
+#        AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+#      Repo variables (Settings → Variables → Actions):
+#        AZURE_TS_ENDPOINT, AZURE_TS_ACCOUNT, AZURE_TS_CERT_PROFILE
+#
+# Signing happens DURING electron-builder, so latest.yml + blockmap
+# checksums always match the shipped binary — auto-update keeps working.
+# (SignPath-style post-build signing was removed: re-signing the exe after
+# the build invalidates those checksums and breaks electron-updater.)
 #
 # Then: push a tag (git tag v0.1.0 && git push --tags) or run manually
-# from the Actions tab. The signed installer lands as a workflow artifact.
+# from the Actions tab. The installer lands on the GitHub Release.
 #
 # Caveat: this builds on a GitHub runner, so backend/.venv won't exist.
 # The installer's setup script must provision Python deps on the user's
@@ -23,6 +31,9 @@
 # publishing a release.
 
 name: Sign installer
+
+permissions:
+  contents: write
 
 on:
   workflow_dispatch:
@@ -46,45 +57,36 @@ jobs:
 
       - run: npm ci
 
-      - name: Build installer (unsigned)
+      # dist/*.exe are LFS-tracked; checkout leaves pointer stubs that the
+      # release glob would attach as broken assets. Remove them pre-build.
+      - name: Clean stale dist artifacts
+        shell: pwsh
+        run: Remove-Item dist/*.exe, dist/*.blockmap, dist/latest.yml, dist/builder-debug.yml -Force -ErrorAction SilentlyContinue
+
+      # electron-builder.js only adds azureSignOptions when all of
+      # these are set — without them `npm run dist` produces an unsigned
+      # build on the same code path.
+      - name: Build installer
         run: npm run dist
         shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TS_ENDPOINT: ${{ vars.AZURE_TS_ENDPOINT }}
+          AZURE_TS_ACCOUNT: ${{ vars.AZURE_TS_ACCOUNT }}
+          AZURE_TS_CERT_PROFILE: ${{ vars.AZURE_TS_CERT_PROFILE }}
 
-      - id: upload
-        name: Upload unsigned installer artifact
+      - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-installer
+          name: installer
           path: dist/*.exe
           retention-days: 7
 
-      - name: Sign with SignPath
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: installer
-          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist-signed/
-
-      - name: Upload signed installer
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: signed-installer
-          path: dist-signed/**
-
       # The auto-updater feed: GitHub Release holding latest.yml + the
       # installer + blockmap. electron-updater checks this on launch and
-      # every 6h. NOTE: while SignPath secrets aren't configured, the
-      # published installer is the UNSIGNED build — signing changes the
-      # binary so latest.yml checksums must match whatever file is here.
-      # Once signing works, publish the signed file + a regenerated
-      # latest.yml instead.
+      # every 6h.
       - name: Publish GitHub Release (update feed)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2

@@ -19,41 +19,6 @@
     "rebuild": "electron-rebuild",
     "dist": "electron-builder --win nsis"
   },
-  "build": {
-    "appId": "com.secureaibrowser.app",
-    "productName": "Secure AI Browser",
-    "publish": {
-      "provider": "github",
-      "owner": "madbit1",
-      "repo": "secure-ai-browser"
-    },
-    "asar": false,
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "**/*",
-      "!dist/**",
-      "!tests/**",
-      "!fp-test/**",
-      "!backend/tor-data/**",
-      "!backend/backend.log",
-      "!backend/__pycache__/**",
-      "!**/*.log"
-    ],
-    "win": {
-      "target": [
-        "nsis"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "shortcutName": "Secure AI Browser",
-      "include": "installer.nsh"
-    }
-  },
   "dependencies": {
     "argon2-browser": "^1.18.0",
     "axios": "^1.7.2",
@@ -75,7 +40,7 @@
     "@electron/rebuild": "^3.7.0",
     "concurrently": "^8.2.2",
     "electron": "^31.7.7",
-    "electron-builder": "^24.13.3",
+    "electron-builder": "^25.1.8",
     "eslint": "^8.57.0",
     "jest-environment-node": "^29.7.0",
     "playwright": "^1.46.0"
