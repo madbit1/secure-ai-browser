@@ -1879,7 +1879,16 @@
                 const email = document.getElementById('recoveryEmail').value.trim();
                 result = await api.vaultInit(password, email);
                 if (result && result.ok && result.secretKey) {
-                    uiAlert('Vault created.\n\nYOUR RECOVERY KEY — shown once, never stored anywhere.\nEmail it to yourself or keep it somewhere safe:\n\n' + result.secretKey);
+                    uiAlert(
+                        'Vault created.\n\n' +
+                        'YOUR RECOVERY KEY — what it is for:\n' +
+                        'If you ever forget the master password, this key opens the vault on its own ' +
+                        '(paste it into the Recovery key field, or into "Second credential" under two-factor). ' +
+                        'It is shown ONCE and stored nowhere — this is the only time you will see it.\n\n' +
+                        'Save it now: email it to yourself, put it in a password manager, or write it down somewhere safe. ' +
+                        'Copy ALL of it — it must be exactly 64 characters:\n\n' +
+                        result.secretKey +
+                        '\n\n(length shown: ' + result.secretKey.length + ' characters — if what you saved is shorter, you missed some)');
                 }
             }
 
@@ -1940,7 +1949,14 @@
             }
             const result = await api.vaultGenerateEmailCode(recoveryKey);
             if (result && result.ok && result.emailCode) {
-                uiAlert('EMAIL RECOVERY CODE — shown once, never stored.\nEmail it to yourself; anyone who has this code AND your vault file can unlock it. Revoke it here anytime.\n\n' + result.emailCode);
+                uiAlert(
+                    'EMAIL RECOVERY CODE — what it is for:\n' +
+                    'A second way into the vault, just like the recovery key — paste it into "Unlock with key" or the "Second credential" field. ' +
+                    'Unlike the recovery key you can rotate or revoke it here anytime.\n\n' +
+                    'Shown ONCE, stored nowhere — email it to yourself now. Anyone who has this code AND your vault file can unlock it.\n\n' +
+                    'Copy ALL of it — it must be exactly 64 characters:\n\n' +
+                    result.emailCode +
+                    '\n\n(length shown: ' + result.emailCode.length + ' characters)');
                 refreshEmailCodeStatus();
             } else {
                 uiAlert((result && result.error) || 'Failed to generate email code');
