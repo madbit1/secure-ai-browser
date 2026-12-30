@@ -91,7 +91,9 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 // gets its width back when the last one closes.
 const dtSnapped = new Map(); // devtools BrowserWindow -> browser bounds before shrink
 function snapDevToolsWindow(win) {
-  win.setParentWindow(mainWindow);
+  // NOTE: don't setParentWindow — on Windows it makes the window a real
+  // child, clipped to the parent's client area, so it "falls behind".
+  // moveTop-on-focus keeps it above the browser without that.
   const apply = () => {
     if (win.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMaximized()) {
@@ -116,9 +118,10 @@ function snapDevToolsWindow(win) {
     }
   };
   apply();
-  // Chromium re-applies the devtools window's remembered bounds AFTER the
-  // opened event — re-assert ours once it has settled.
-  setTimeout(apply, 400);
+  // Chromium re-applies the devtools window's remembered bounds repeatedly
+  // while it loads — re-assert ours several times until it settles.
+  [250, 600, 1200].forEach(ms => setTimeout(apply, ms));
+  setTimeout(() => { if (!win.isDestroyed()) win.moveTop(); }, 300);
   win.on('closed', () => {
     const restore = dtSnapped.get(win);
     dtSnapped.delete(win);
@@ -542,6 +545,10 @@ function createWindow() {
     resnapDevToolsWindows();
   });
   mainWindow.on('move', resnapDevToolsWindows);
+  // Keep snapped devtools above the browser whenever the browser is focused
+  mainWindow.on('focus', () => {
+    for (const w of dtSnapped.keys()) if (!w.isDestroyed()) w.moveTop();
+  });
   
   // Create first tab after window loads — restore the previous session
   mainWindow.webContents.once('did-finish-load', () => {
