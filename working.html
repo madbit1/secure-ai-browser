@@ -608,19 +608,25 @@
                 });
             }
         }
-        function getHomepage() {
-            return localStorage.getItem('browser-homepage') || 'https://google.com';
+        async function getHomepage() {
+            try {
+                if (window.browserAPI && window.browserAPI.appGetSettings) {
+                    const s = await window.browserAPI.appGetSettings();
+                    if (s && s.homepage) return s.homepage;
+                }
+            } catch (e) { /* fall through */ }
+            return 'secure://home';
         }
-        function goHome() {
-            const hp = getHomepage();
+        async function goHome() {
+            const hp = await getHomepage();
             document.getElementById('urlInput').value = hp;
             window.browserAPI.navigate(hp);
         }
-        
+
         function navigate() {
             const url = document.getElementById('urlInput').value.trim();
             if (url) {
-                const fullUrl = url.startsWith('http') ? url : 'https://' + url;
+                const fullUrl = /^(https?|secure|about):/i.test(url) ? url : 'https://' + url;
                 window.browserAPI.navigate(fullUrl);
             }
         }

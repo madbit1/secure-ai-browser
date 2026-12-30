@@ -276,7 +276,7 @@
                             <div class="setting-label">Home Page</div>
                             <div class="setting-description">Default page for 🏠 and new tabs</div>
                         </div>
-                        <input type="text" id="homepage" placeholder="https://example.com" onchange="saveHomepage()">
+                        <input type="text" id="homepage" placeholder="secure://home or https://example.com" onchange="saveHomepage()">
                     </div>
                     <div class="setting-item">
                         <div>
@@ -2651,16 +2651,26 @@
             });
         }
 
-        // --- Home page ---
+        // --- Home page --- persisted in app settings (main process), the
+        // localStorage copy that was written before is dead.
         function saveHomepage() {
             const el = document.getElementById('homepage');
             let v = (el.value || '').trim();
-            if (v && !/^https?:\/\//i.test(v)) v = 'https://' + v;
+            if (v && !/^secure:\/\/|^https?:\/\//i.test(v)) v = 'https://' + v;
             el.value = v;
-            localStorage.setItem('browser-homepage', v || 'https://google.com');
+            if (window.browserAPI && window.browserAPI.appSetSetting) {
+                window.browserAPI.appSetSetting('homepage', v || 'secure://home');
+            }
+            localStorage.removeItem('browser-homepage');
         }
-        document.getElementById('homepage').value =
-            localStorage.getItem('browser-homepage') || 'https://google.com';
+        if (window.browserAPI && window.browserAPI.appGetSettings) {
+            window.browserAPI.appGetSettings().then(s => {
+                document.getElementById('homepage').value =
+                    (s && s.homepage) || 'secure://home';
+            });
+        } else {
+            document.getElementById('homepage').value = 'secure://home';
+        }
 
         // --- Updates ---
         async function manualUpdateCheck() {

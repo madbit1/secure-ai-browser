@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>New Tab - Secure AI Browser</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --surface: #161b22;
+            --surface-2: #1c2128;
+            --border: #30363d;
+            --text: #c9d1d9;
+            --text-dim: #8b949e;
+            --accent: #58a6ff;
+            --accent-dim: #1f6feb;
+            --success: #3fb950;
+            --warning: #d29922;
+        }
+        :root[data-theme="light"] {
+            --bg: #f6f8fa;
+            --surface: #ffffff;
+            --surface-2: #f0f2f5;
+            --border: #d0d7de;
+            --text: #1f2328;
+            --text-dim: #57606a;
+            --accent: #0969da;
+            --accent-dim: #0550ae;
+            --success: #1a7f37;
+            --warning: #9a6700;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+
+        .brand { text-align: center; margin-bottom: 30px; }
+        .brand .logo { font-size: 44px; }
+        .brand h1 { font-size: 26px; margin: 8px 0 4px; font-weight: 600; }
+        .brand p { color: var(--text-dim); font-size: 13px; margin: 0; }
+
+        .search-box {
+            display: flex;
+            width: min(560px, 92vw);
+            margin-bottom: 34px;
+        }
+        .search-box input {
+            flex: 1;
+            padding: 13px 18px;
+            font-size: 15px;
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 24px 0 0 24px;
+            outline: none;
+        }
+        .search-box input:focus { border-color: var(--accent); }
+        .search-box button {
+            padding: 0 22px;
+            font-size: 15px;
+            background: var(--accent-dim);
+            color: #fff;
+            border: none;
+            border-radius: 0 24px 24px 0;
+            cursor: pointer;
+        }
+        .search-box button:hover { filter: brightness(1.15); }
+
+        .tiles {
+            display: flex;
+            gap: 14px;
+            flex-wrap: wrap;
+            justify-content: center;
+            max-width: 640px;
+        }
+        .tile {
+            width: 140px;
+            padding: 16px 10px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            text-align: center;
+            text-decoration: none;
+            color: var(--text);
+        }
+        .tile:hover { border-color: var(--accent); }
+        .tile .icon { font-size: 26px; }
+        .tile .name { display: block; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
+
+        .support {
+            margin-top: 40px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 22px;
+            text-align: center;
+            max-width: 480px;
+        }
+        .support p { font-size: 12.5px; color: var(--text-dim); margin: 0 0 10px; line-height: 1.5; }
+        .support a {
+            display: inline-block;
+            padding: 7px 18px;
+            background: var(--surface-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 12.5px;
+            text-decoration: none;
+        }
+        .support a:hover { border-color: var(--success); color: var(--success); }
+    </style>
+</head>
+<body>
+    <div class="brand">
+        <div class="logo">🛡️</div>
+        <h1>Secure AI Browser</h1>
+        <p>Private · Open source · AI-assisted threat detection</p>
+    </div>
+
+    <form class="search-box" id="searchForm">
+        <input type="text" id="searchInput" placeholder="Search the web" autofocus>
+        <button type="submit">Search</button>
+    </form>
+
+    <div class="tiles">
+        <a class="tile" href="secure://settings#help"><span class="icon">📖</span><span class="name">Help &amp; Guide</span></a>
+        <a class="tile" href="secure://settings"><span class="icon">⚙️</span><span class="name">Settings</span></a>
+        <a class="tile" href="secure://donate"><span class="icon">💜</span><span class="name">Support</span></a>
+        <a class="tile" href="https://github.com/madbit1/secure-ai-browser" target="_blank"><span class="icon">⭐</span><span class="name">GitHub</span></a>
+    </div>
+
+    <div class="support">
+        <p>This browser is free and community-funded — no ads, no trackers, no sponsored defaults.</p>
+        <a href="secure://donate">Support the project</a>
+    </div>
+
+<script>
+    document.getElementById('searchForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = document.getElementById('searchInput').value.trim();
+        if (q) window.location.href =
+            'https://www.google.com/search?q=' + encodeURIComponent(q);
+    });
+
+    // Match the app theme (same localStorage key the settings page writes).
+    try {
+        const t = (localStorage.getItem('theme') || '').toLowerCase();
+        if (t === 'light') document.documentElement.dataset.theme = 'light';
+    } catch (e) { /* default dark */ }
+</script>
+</body>
+</html>

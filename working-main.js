@@ -58,7 +58,7 @@ const navApproved = new Set();       // URLs already cleared by the threat gate
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
 const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
-let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10, threatWarnings: true };
+let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10, threatWarnings: true, homepage: 'secure://home' };
 
 function loadAppSettings() {
   try {
@@ -76,6 +76,15 @@ ipcMain.handle('app:get-version', () => app.getVersion());
 ipcMain.handle('app:get-settings', () => appSettings);
 ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   if (!(key in appSettings)) return appSettings;
+  if (key === 'homepage') {
+    // Homepage is a string, not a bool — accept internal pages or https
+    // URLs only, anything else keeps the default.
+    const v = String(value || '').trim();
+    appSettings.homepage = (/^secure:\/\/(home|settings|donate)/.test(v) || /^https:\/\//i.test(v))
+      ? v : 'secure://home';
+    saveAppSettings();
+    return appSettings;
+  }
   appSettings[key] = key === 'vaultAutoLockMin' ? Math.max(1, Number(value) || 10) : !!value;
   saveAppSettings();
   if (key === 'vaultAutoLockMin') {
@@ -606,7 +615,37 @@ function layoutActiveView() {
   }
 }
 
-function createTab(url = 'https://google.com', container = 'default') {
+// secure:// is a convention, not a registered scheme — internal page URLs
+// map to bundled files. Central so navigate()/goBack/homepage all agree.
+function loadInternalPage(view, url) {
+  const u = String(url);
+  if (u.startsWith('secure://home')) view.webContents.loadFile('home.html');
+  else if (u.startsWith('secure://donate')) view.webContents.loadFile('donate.html');
+  else if (u.startsWith('secure://settings')) {
+    const hash = u.includes('#') ? u.split('#')[1] : '';
+    view.webContents.loadFile('settings.html', hash ? { hash } : {});
+  }
+}
+
+// Reverse of loadInternalPage: did-navigate reports file:// URLs, but the
+// address bar and session restore should keep the secure:// form.
+function internalPageUrl(fileUrl) {
+  const u = String(fileUrl);
+  const m = /^file:\/\/.+\/(home|donate|settings)\.html(#.*)?$/i.exec(u);
+  return m ? 'secure://' + m[1].toLowerCase() + (m[2] || '') : u;
+}
+
+// Loads the configured homepage into an existing view — used when there's
+// no history to go back to.
+function loadHomeInView(view) {
+  const h = appSettings.homepage || 'secure://home';
+  if (/^secure:/.test(h)) loadInternalPage(view, h);
+  else if (/^https?:/i.test(h)) view.webContents.loadURL(h);
+  else view.webContents.loadURL('https://google.com');
+}
+
+function createTab(url = '', container = 'default') {
+  if (!url) url = appSettings.homepage || 'secure://home';
   const containerSes = container !== 'default' && CONTAINER_DEFS[container]
     ? containerSession(container)
     : null;
@@ -704,8 +743,9 @@ function createTab(url = 'https://google.com', container = 'default') {
       }
       return;
     }
-    if (navUrl.startsWith('secure://settings')) {
-      // Help/Settings links on the interstitial open in a chrome-level tab.
+    if (/^secure:\/\/(settings|home|donate)/.test(navUrl)) {
+      // Internal-page links (home tiles, donate, settings) open in a
+      // chrome-level tab.
       e.preventDefault();
       createTab(navUrl);
       return;
@@ -735,7 +775,7 @@ function createTab(url = 'https://google.com', container = 'default') {
     if (navUrl.startsWith('secure://leave')) {
       e.preventDefault();
       if (view.webContents.canGoBack()) view.webContents.goBack();
-      else view.webContents.loadURL('https://google.com');
+      else loadHomeInView(view);
       return;
     }
     if (!/^https?:/i.test(navUrl)) return; // internal/data URLs pass
@@ -823,6 +863,11 @@ function createTab(url = 'https://google.com', container = 'default') {
     tabs[activeTabIndex].title = 'Support the Project';
     tabs[activeTabIndex].url = url;
     updateTabsList();
+  } else if (url.startsWith('secure://home')) {
+    view.webContents.loadFile('home.html');
+    tabs[activeTabIndex].title = 'New Tab';
+    tabs[activeTabIndex].url = url;
+    updateTabsList();
   } else if (/^https?:/i.test(url) || url === 'about:blank') {
     view.webContents.loadURL(url);
   }
@@ -847,14 +892,15 @@ function createTab(url = 'https://google.com', container = 'default') {
     if (t && favicons && favicons[0]) { t.favicon = favicons[0]; updateTabsList(); }
   });
   
-  const onNavigate = (newUrl) => {
+  const onNavigate = (rawUrl) => {
+    const newUrl = internalPageUrl(rawUrl);
     const t = tabs.find(x => x.view === view);
     if (t) t.url = newUrl;
     if (t === tabs[activeTabIndex]) mainWindow.webContents.send('url-changed', newUrl);
     saveSessionState();
 
-    // Real-time threat analysis
-    scanWebsiteForThreats(newUrl, view.webContents);
+    // Real-time threat analysis — http(s) sites only, not internal pages
+    if (/^https?:/i.test(newUrl)) scanWebsiteForThreats(newUrl, view.webContents);
   };
   view.webContents.on('did-navigate', (e, u) => onNavigate(u));
   // In-page (SPA) navigations and redirect chains change the URL without
@@ -942,7 +988,7 @@ function restoreSession() {
       return;
     }
   } catch (e) { /* no saved session */ }
-  createTab('https://google.com');
+  createTab();
 }
 
 function cycleTab(dir) {
@@ -967,7 +1013,7 @@ function closeTab(index) {
     saveSessionState();
     
     if (tabs.length === 0) {
-      createTab('https://google.com');
+      createTab();
     } else {
       activeTabIndex = Math.max(0, index - 1);
       switchTab(activeTabIndex);
@@ -1075,9 +1121,10 @@ ipcMain.handle('close-tab', (e, index) => {
 
 ipcMain.handle('navigate', (e, url) => {
   // Scheme whitelist — javascript:/file:/vbscript: must never reach loadURL.
-  if (activeTabIndex >= 0 && /^(https?:|secure:|about:)/i.test(String(url))) {
-    tabs[activeTabIndex].view.webContents.loadURL(url);
-  }
+  if (activeTabIndex < 0) return;
+  const u = String(url);
+  if (/^secure:/i.test(u)) loadInternalPage(tabs[activeTabIndex].view, u);
+  else if (/^(https?:|about:)/i.test(u)) tabs[activeTabIndex].view.webContents.loadURL(u);
 });
 
 ipcMain.handle('find:text', (_e, { text, forward, findNext }) => {
