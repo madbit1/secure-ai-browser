@@ -1904,7 +1904,12 @@ ipcMain.handle('vault:resetWithSecret', async (_e, { secretKey, newMasterPasswor
 ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecoveryInfo());
 ipcMain.handle('vault:getUserEmail', async () => (await getVault()).getUserEmail());
 ipcMain.handle('vault:setUserEmail', async (_e, { email }) => (await getVault()).setUserEmail({ email }));
-ipcMain.handle('vault:generateEmailCode', async () => (await getVault()).generateEmailCode());
+ipcMain.handle('vault:twoFactorStatus', async () => (await getVault()).twoFactorStatus());
+ipcMain.handle('vault:enableTwoFactor', async (_e, { masterPassword, recoveryKey, emailCode }) => (await getVault()).enableTwoFactor({ masterPassword, recoveryKey, emailCode }));
+ipcMain.handle('vault:disableTwoFactor', async (_e, { masterPassword, recoveryKey, emailCode }) => (await getVault()).disableTwoFactor({ masterPassword, recoveryKey, emailCode }));
+ipcMain.handle('vault:unlockTwoFactor', async (_e, { masterPassword, second }) => (await getVault()).unlockTwoFactor({ masterPassword, second }));
+ipcMain.handle('vault:resetTwoFactor', async (_e, { newMasterPassword, recoveryKey, emailCode }) => (await getVault()).resetTwoFactor({ newMasterPassword, recoveryKey, emailCode }));
+ipcMain.handle('vault:generateEmailCode', async (_e, { recoveryKey } = {}) => (await getVault()).generateEmailCode({ recoveryKey }));
 ipcMain.handle('vault:revokeEmailCode', async () => (await getVault()).revokeEmailCode());
 ipcMain.handle('vault:emailCodeStatus', async () => (await getVault()).emailCodeStatus());
 

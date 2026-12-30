@@ -701,6 +701,15 @@
                             <button class="btn" onclick="changeMasterPassword()" style="margin-left: 5px;">Change</button>
                         </div>
                     </div>
+                    <div class="setting-item" id="secondFactorRow" style="display:none;">
+                        <div>
+                            <div class="setting-label">Second credential</div>
+                            <div class="setting-description">Two-factor is on — enter your recovery key OR your emailed code. Then press Unlock again.</div>
+                        </div>
+                        <div>
+                            <input type="password" placeholder="Recovery key or email code" id="secondFactorInput">
+                        </div>
+                    </div>
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Recovery passkey</div>
@@ -719,6 +728,15 @@
                         <div>
                             <button class="btn" onclick="generateEmailCode()" id="emailCodeBtn">Generate</button>
                             <button class="btn" onclick="revokeEmailCode()" id="emailCodeRevokeBtn" style="margin-left: 5px;">Revoke</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Two-factor unlock <span id="twoFactorBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
+                            <div class="setting-description">Require the master password plus a second credential (recovery key or emailed code) — no single credential opens the vault. Forgotten master password can then only be reset with BOTH the recovery key and the email code.</div>
+                        </div>
+                        <div>
+                            <button class="btn" id="twoFactorBtn" onclick="toggleTwoFactor()">Enable</button>
                         </div>
                     </div>
                     <div class="setting-item">
@@ -1648,6 +1666,17 @@
 
             let result = await api.vaultUnlock(password);
 
+            // Two-factor vault: master password alone is never enough
+            if (result && !result.ok && result.requiresSecondFactor) {
+                document.getElementById('secondFactorRow').style.display = '';
+                const second = document.getElementById('secondFactorInput').value.trim();
+                if (!second) {
+                    uiAlert('Two-factor is on — also enter your recovery key or emailed code, then press Unlock again.');
+                    return;
+                }
+                result = await api.vaultUnlockTwoFactor(password, second);
+            }
+
             // First run: no vault yet -> create it with this master password
             if (result && !result.ok && /not initialized/i.test(result.error || '')) {
                 if (password.length < 10) {
@@ -1670,6 +1699,8 @@
                 document.getElementById('unlockBtn').textContent = 'Lock';
                 document.getElementById('unlockBtn').onclick = lockVault;
                 document.getElementById('masterPasswordInput').value = '';
+                document.getElementById('secondFactorInput').value = '';
+                document.getElementById('secondFactorRow').style.display = 'none';
 
                 await loadPasswordList();
                 updateVaultStats();
@@ -1708,7 +1739,13 @@
             const api = window.browserAPI;
             if (!api || !api.vaultGenerateEmailCode) { uiAlert('Vault unavailable'); return; }
             if (!vaultUnlocked) { uiAlert('Unlock the vault first — the code wraps your vault key'); return; }
-            const result = await api.vaultGenerateEmailCode();
+            let recoveryKey = null;
+            const st = api.vaultTwoFactorStatus ? await api.vaultTwoFactorStatus() : null;
+            if (st && st.enabled) {
+                recoveryKey = await uiPrompt('Two-factor is on — enter your recovery key to rotate the code:', '', true);
+                if (!recoveryKey) return;
+            }
+            const result = await api.vaultGenerateEmailCode(recoveryKey);
             if (result && result.ok && result.emailCode) {
                 uiAlert('EMAIL RECOVERY CODE — shown once, never stored.\nEmail it to yourself; anyone who has this code AND your vault file can unlock it. Revoke it here anytime.\n\n' + result.emailCode);
                 refreshEmailCodeStatus();
@@ -1729,7 +1766,51 @@
                 uiAlert((result && result.error) || 'Failed to revoke');
             }
         }
+
+        async function refreshTwoFactorStatus() {
+            const api = window.browserAPI;
+            const badge = document.getElementById('twoFactorBadge');
+            const btn = document.getElementById('twoFactorBtn');
+            if (!api || !api.vaultTwoFactorStatus || !badge || !btn) return;
+            const s = await api.vaultTwoFactorStatus();
+            badge.textContent = s && s.enabled ? '· ON' : '· off';
+            btn.textContent = s && s.enabled ? 'Disable' : 'Enable';
+        }
+
+        async function toggleTwoFactor() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultTwoFactorStatus) { uiAlert('Vault unavailable'); return; }
+            const s = await api.vaultTwoFactorStatus();
+            if (!s || !s.ok) return;
+            if (!s.enabled) {
+                if (!vaultUnlocked) { uiAlert('Unlock the vault first'); return; }
+                if (!s.canEnable) { uiAlert('Generate an email recovery code first — it is the second credential.'); return; }
+                if (!(await uiConfirm('Enable two-factor unlock? Afterwards: master password + recovery key (or email code) to open. Resetting a forgotten master password will need BOTH the recovery key and the email code.'))) return;
+                const pw = await uiPrompt('Enter master password:', '', true);
+                if (!pw) return;
+                const rec = await uiPrompt('Enter your recovery key:', '', true);
+                if (!rec) return;
+                const em = await uiPrompt('Enter your emailed code:', '', true);
+                if (!em) return;
+                const r = await api.vaultEnableTwoFactor(pw, rec, em);
+                if (r && r.ok) showNotification('Two-factor unlock enabled', 'success');
+                else uiAlert((r && r.error) || 'Failed to enable');
+            } else {
+                if (!(await uiConfirm('Disable two-factor unlock? The master password alone will open the vault again.'))) return;
+                const pw = await uiPrompt('Enter master password:', '', true);
+                if (!pw) return;
+                const rec = await uiPrompt('Enter your recovery key:', '', true);
+                if (!rec) return;
+                const em = await uiPrompt('Enter your emailed code (if configured):', '', true);
+                const r = await api.vaultDisableTwoFactor(pw, rec, em || '');
+                if (r && r.ok) showNotification('Two-factor unlock disabled', 'success');
+                else uiAlert((r && r.error) || 'Failed to disable');
+            }
+            refreshTwoFactorStatus();
+            refreshEmailCodeStatus();
+        }
         refreshEmailCodeStatus();
+        refreshTwoFactorStatus();
 
         // Recovery email: persisted in the vault — load it on open, save on change
         async function saveRecoveryEmail() {
@@ -1755,6 +1836,8 @@
             document.getElementById('unlockBtn').onclick = lockVault;
             document.getElementById('masterPasswordInput').value = '';
             document.getElementById('recoveryKeyInput').value = '';
+            document.getElementById('secondFactorInput').value = '';
+            document.getElementById('secondFactorRow').style.display = 'none';
             await loadPasswordList();
             updateVaultStats();
         }
@@ -1765,6 +1848,10 @@
             if (!key) { uiAlert('Paste your recovery key'); return; }
             if (!api || !api.vaultUnlockRecovery) { uiAlert('Vault unavailable'); return; }
             const r = await api.vaultUnlockRecovery(key);
+            if (r && !r.ok && r.requiresSecondFactor) {
+                uiAlert('Two-factor is on — a key alone cannot open the vault. Enter the master password and a second credential above.');
+                return;
+            }
             if (r && r.ok) {
                 await onVaultUnlocked();
                 showNotification('Vault unlocked via recovery key', 'success');
@@ -2035,7 +2122,13 @@
                 uiAlert('Password must be at least 10 characters long');
                 return;
             }
-            const result = await api.vaultResetWithSecret(secretKey, newPassword);
+            let result = await api.vaultResetWithSecret(secretKey, newPassword);
+            // Under 2FA a single secret cannot reset — both secondaries are required
+            if (result && !result.ok && result.requiresTwoFactorReset) {
+                const emailCode = await uiPrompt('Two-factor is on — enter your emailed code as well:', '', true);
+                if (!emailCode) return;
+                result = await api.vaultResetTwoFactor(newPassword, secretKey, emailCode);
+            }
             if (result && result.ok) {
                 showNotification('Master password updated successfully!', 'success');
             } else {

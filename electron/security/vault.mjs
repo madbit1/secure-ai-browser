@@ -18,6 +18,23 @@ function encryptJson(obj, key) {
   return Buffer.concat([iv, tag, ciphertext]).toString('base64');
 }
 
+function xorKeys(a, b) {
+  return Buffer.from(a.map((x, i) => x ^ b[i]));
+}
+
+function combineWrapKeys(a, b) {
+  return crypto.createHash('sha256').update(Buffer.concat([a, b])).digest();
+}
+
+function unwrapShare(wrap, key) {
+  if (!wrap) return null;
+  try {
+    return Buffer.from(decryptJson(wrap, key).k, 'base64');
+  } catch (e) {
+    return null;
+  }
+}
+
 function decryptJson(encoded, key) {
   const buf = Buffer.from(encoded, 'base64');
   const iv = buf.subarray(0, 12);
@@ -45,6 +62,29 @@ export function createVaultApi({ dataDir }) {
   // email code. Both verify against PBKDF2 verifiers under the stable
   // verifier salt and unwrap the data key from their own wrap slot; the
   // codes themselves are never stored.
+  async function unlockWithPassword(masterPassword) {
+    const salt = Buffer.from(getKv('salt'), 'base64');
+    const mk = deriveKeyFromPassword(masterPassword, salt);
+    try {
+      const mw = getKv('masterWrap');
+      if (mw) {
+        const payload = decryptJson(mw, mk);
+        unlockedKey = Buffer.from(payload.k, 'base64');
+      } else {
+        // Legacy vault: entries were encrypted under the derived key
+        // itself — it becomes the data key on migration.
+        const res = decryptJson(getKv('check'), mk);
+        if (!(res && res.ok)) throw new Error('bad');
+        unlockedKey = mk;
+      }
+      armVaultLock();
+      await migrateRecoveryStorage().catch(() => {});
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: 'Invalid master password' };
+    }
+  }
+
   async function unlockWithRecoveryKey(secretKey) {
     await init();
     const saltB64 = getKv('salt');
@@ -52,6 +92,9 @@ export function createVaultApi({ dataDir }) {
     // Verifiers/wraps derive under vsalt, which never rotates — password
     // resets change 'salt' only, so recovery credentials survive them.
     const vsalt = Buffer.from(getKv('vsalt') || saltB64, 'base64');
+    if (getKv('twoFactor')) {
+      return { ok: false, error: 'Two-factor unlock enabled — master password plus a second credential required', requiresSecondFactor: true };
+    }
     const cand = String(secretKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
     if (!cand) return { ok: false, error: 'Invalid recovery key' };
     const guess = deriveKeyFromPassword(cand, vsalt).toString('base64');
@@ -160,26 +203,10 @@ export function createVaultApi({ dataDir }) {
       await init();
       const saltB64 = getKv('salt');
       if (!saltB64) return { ok: false, error: 'Vault not initialized' };
-      const salt = Buffer.from(saltB64, 'base64');
-      const mk = deriveKeyFromPassword(masterPassword, salt);
-      try {
-        const mw = getKv('masterWrap');
-        if (mw) {
-          const payload = decryptJson(mw, mk);
-          unlockedKey = Buffer.from(payload.k, 'base64');
-        } else {
-          // Legacy vault: entries were encrypted under the derived key
-          // itself — it becomes the data key on migration.
-          const res = decryptJson(getKv('check'), mk);
-          if (!(res && res.ok)) throw new Error('bad');
-          unlockedKey = mk;
-        }
-        armVaultLock();
-        await migrateRecoveryStorage().catch(() => {});
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: 'Invalid master password' };
+      if (getKv('twoFactor')) {
+        return { ok: false, error: 'Two-factor unlock enabled', requiresSecondFactor: true };
       }
+      return unlockWithPassword(masterPassword);
     },
 
     setAutoLockMinutes: (min) => {
@@ -238,6 +265,9 @@ export function createVaultApi({ dataDir }) {
 
     resetWithSecret: async ({ secretKey, newMasterPassword }) => {
       await init();
+      if (getKv('twoFactor')) {
+        return { ok: false, error: 'Two-factor enabled — recovery key and email code are both required', requiresTwoFactorReset: true };
+      }
       // Verify via unlock — accepts recovery key OR email code — then
       // rotate the master password. Under the data-key model only the
       // master wrap is rebuilt: entries and the other wrap slots survive.
@@ -257,15 +287,31 @@ export function createVaultApi({ dataDir }) {
     // mailed to yourself once. Same strength as the recovery key (256-bit,
     // never stored — only verifier + wrap), but it can be rotated or
     // revoked without touching the master password or the recovery key.
-    generateEmailCode: async () => {
+    generateEmailCode: async ({ recoveryKey } = {}) => {
       await init();
       if (!unlockedKey) return { ok: false, error: 'Vault locked' };
       const vsaltB64 = getKv('vsalt') || getKv('salt');
       if (!vsaltB64) return { ok: false, error: 'Vault not initialized' };
       const vsalt = Buffer.from(vsaltB64, 'base64');
       const code = crypto.randomBytes(32).toString('hex');
-      await setKv('emailCodeVerifier', deriveKeyFromPassword(code, vsalt).toString('base64'));
       const ek = deriveKeyFromPassword('emailcode:' + code, vsalt);
+      if (getKv('twoFactor')) {
+        // Under 2FA the email slot wraps share B, and the emergency wrap
+        // pairs this code with the recovery key — the recovery key must be
+        // re-entered to rebuild both.
+        const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+        const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
+        if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+          return { ok: false, error: 'Two-factor enabled — enter your recovery key to rotate the code' };
+        }
+        const dkB = unwrapShare(getKv('recoveryWrap'), rk);
+        if (!dkB) return { ok: false, error: 'Recovery share unreadable' };
+        await setKv('emailCodeVerifier', deriveKeyFromPassword(code, vsalt).toString('base64'));
+        await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
+        await setKv('emergencyWrap', encryptJson({ k: unlockedKey.toString('base64') }, combineWrapKeys(rk, ek)));
+        return { ok: true, emailCode: code };
+      }
+      await setKv('emailCodeVerifier', deriveKeyFromPassword(code, vsalt).toString('base64'));
       await setKv('emailCodeWrap', encryptJson({ k: unlockedKey.toString('base64') }, ek));
       return { ok: true, emailCode: code };
     },
@@ -274,13 +320,168 @@ export function createVaultApi({ dataDir }) {
       await init();
       delete db.data.kv['emailCodeVerifier'];
       delete db.data.kv['emailCodeWrap'];
+      if (getKv('twoFactor')) {
+        // The pairwise emergency wrap can't be rebuilt with one half —
+        // the two-secret reset path is unavailable until a new code is
+        // generated (which requires the recovery key).
+        delete db.data.kv['emergencyWrap'];
+      }
       await db.write();
       return { ok: true };
     },
 
     emailCodeStatus: async () => {
       await init();
-      return { ok: true, configured: !!getKv('emailCodeWrap') };
+      return { ok: true, configured: !!getKv('emailCodeWrap'), twoFactor: !!getKv('twoFactor') };
+    },
+
+    // ---- Two-factor unlock --------------------------------------------------
+    // The data key is split into two random shares (dk = A XOR B):
+    //   masterWrap            -> share A under the master password
+    //   recoveryWrap/emailWrap-> share B under each secondary secret
+    //   emergencyWrap         -> full dk under H(recovery || emailCode), so
+    //                            a forgotten master password can be reset
+    //                            only by presenting BOTH secondary secrets.
+    // No single credential — password, recovery key, or email code — can
+    // reconstruct the data key alone. It is cryptographic, not a UI gate.
+    twoFactorStatus: async () => {
+      await init();
+      return {
+        ok: true,
+        enabled: !!getKv('twoFactor'),
+        canEnable: !!unlockedKey && !!getKv('recoveryWrap') && !!getKv('emailCodeWrap') && !getKv('twoFactor'),
+      };
+    },
+
+    enableTwoFactor: async ({ masterPassword, recoveryKey, emailCode }) => {
+      await init();
+      if (!unlockedKey) return { ok: false, error: 'Vault locked' };
+      if (getKv('twoFactor')) return { ok: false, error: 'Two-factor already enabled' };
+      if (!getKv('recoveryWrap')) return { ok: false, error: 'No recovery key configured' };
+      if (!getKv('emailCodeWrap')) return { ok: false, error: 'Generate an email code first' };
+      const salt = Buffer.from(getKv('salt'), 'base64');
+      const vsalt = Buffer.from(getKv('vsalt'), 'base64');
+      const mk = deriveKeyFromPassword(masterPassword, salt);
+      try {
+        const cur = decryptJson(getKv('masterWrap'), mk);
+        if (Buffer.from(cur.k, 'base64').toString('hex') !== unlockedKey.toString('hex')) throw new Error('bad');
+      } catch (e) { return { ok: false, error: 'Invalid master password' }; }
+      const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+        return { ok: false, error: 'Invalid recovery key' };
+      }
+      const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) {
+        return { ok: false, error: 'Invalid email code' };
+      }
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
+      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt);
+      const dkB = crypto.randomBytes(32);
+      const dkA = xorKeys(unlockedKey, dkB);
+      await setKv('masterWrap', encryptJson({ k: dkA.toString('base64') }, mk));
+      await setKv('recoveryWrap', encryptJson({ k: dkB.toString('base64') }, rk));
+      await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
+      await setKv('emergencyWrap', encryptJson({ k: unlockedKey.toString('base64') }, combineWrapKeys(rk, ek)));
+      await setKv('twoFactor', '1');
+      return { ok: true };
+    },
+
+    disableTwoFactor: async ({ masterPassword, recoveryKey, emailCode }) => {
+      await init();
+      if (!unlockedKey) return { ok: false, error: 'Vault locked' };
+      if (!getKv('twoFactor')) return { ok: false, error: 'Two-factor not enabled' };
+      const salt = Buffer.from(getKv('salt'), 'base64');
+      const vsalt = Buffer.from(getKv('vsalt'), 'base64');
+      const mk = deriveKeyFromPassword(masterPassword, salt);
+      const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+        return { ok: false, error: 'Invalid recovery key' };
+      }
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
+      const ek = getKv('emailCodeVerifier')
+        ? (() => {
+            if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) return null;
+            return deriveKeyFromPassword('emailcode:' + ecand, vsalt);
+          })()
+        : null;
+      const dkA = unwrapShare(getKv('masterWrap'), mk);
+      if (!dkA) return { ok: false, error: 'Invalid master password' };
+      let dk = unlockedKey;
+      if (ek) {
+        const dkB = unwrapShare(getKv('emailCodeWrap'), ek);
+        if (dkB) dk = xorKeys(dkA, dkB);
+      }
+      try { decryptJson(getKv('check'), dk); } catch (e) { return { ok: false, error: 'Credential mismatch' }; }
+      // Re-wrap the FULL data key under every surviving slot
+      await setKv('masterWrap', encryptJson({ k: dk.toString('base64') }, mk));
+      await setKv('recoveryWrap', encryptJson({ k: dk.toString('base64') }, rk));
+      if (ek) await setKv('emailCodeWrap', encryptJson({ k: dk.toString('base64') }, ek));
+      delete db.data.kv['twoFactor'];
+      delete db.data.kv['emergencyWrap'];
+      await db.write();
+      unlockedKey = dk;
+      return { ok: true };
+    },
+
+    // Master password + second credential (recovery key OR email code).
+    unlockTwoFactor: async ({ masterPassword, second }) => {
+      await init();
+      const saltB64 = getKv('salt');
+      if (!saltB64) return { ok: false, error: 'Vault not initialized' };
+      if (!getKv('twoFactor')) return unlockWithPassword(masterPassword);
+      const salt = Buffer.from(saltB64, 'base64');
+      const vsalt = Buffer.from(getKv('vsalt') || saltB64, 'base64');
+      const dkA = unwrapShare(getKv('masterWrap'), deriveKeyFromPassword(masterPassword, salt));
+      if (!dkA) return { ok: false, error: 'Invalid master password' };
+      const cand = String(second || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      const guess = deriveKeyFromPassword(cand, vsalt).toString('base64');
+      let dkB = null;
+      if (guess === getKv('secretKeyVerifier')) {
+        dkB = unwrapShare(getKv('recoveryWrap'), deriveKeyFromPassword('recovery:' + cand, vsalt));
+      } else if (guess === getKv('emailCodeVerifier')) {
+        dkB = unwrapShare(getKv('emailCodeWrap'), deriveKeyFromPassword('emailcode:' + cand, vsalt));
+      }
+      if (!dkB) return { ok: false, error: 'Invalid second credential' };
+      const dk = xorKeys(dkA, dkB);
+      try { decryptJson(getKv('check'), dk); } catch (e) { return { ok: false, error: 'Credential mismatch' }; }
+      unlockedKey = dk;
+      armVaultLock();
+      return { ok: true };
+    },
+
+    // Forgotten master password under 2FA: BOTH secondary secrets unwrap the
+    // emergency slot; everything is re-split under the new password.
+    resetTwoFactor: async ({ newMasterPassword, recoveryKey, emailCode }) => {
+      await init();
+      if (!getKv('twoFactor')) return { ok: false, error: 'Two-factor not enabled' };
+      if (!newMasterPassword || newMasterPassword.length < 10) return { ok: false, error: 'New password too short' };
+      const vsalt = Buffer.from(getKv('vsalt') || getKv('salt'), 'base64');
+      const cand = String(recoveryKey || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      const ecand = String(emailCode || '').trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+      if (deriveKeyFromPassword(cand, vsalt).toString('base64') !== getKv('secretKeyVerifier')) {
+        return { ok: false, error: 'Invalid recovery key' };
+      }
+      if (deriveKeyFromPassword(ecand, vsalt).toString('base64') !== getKv('emailCodeVerifier')) {
+        return { ok: false, error: 'Invalid email code' };
+      }
+      const rk = deriveKeyFromPassword('recovery:' + cand, vsalt);
+      const ek = deriveKeyFromPassword('emailcode:' + ecand, vsalt);
+      const dk = unwrapShare(getKv('emergencyWrap'), combineWrapKeys(rk, ek));
+      if (!dk) return { ok: false, error: 'Unable to recover vault' };
+      const salt = crypto.randomBytes(32);
+      const mk = deriveKeyFromPassword(newMasterPassword, salt);
+      const dkB = crypto.randomBytes(32);
+      const dkA = xorKeys(dk, dkB);
+      await setKv('salt', salt.toString('base64'));
+      await setKv('masterWrap', encryptJson({ k: dkA.toString('base64') }, mk));
+      await setKv('recoveryWrap', encryptJson({ k: dkB.toString('base64') }, rk));
+      await setKv('emailCodeWrap', encryptJson({ k: dkB.toString('base64') }, ek));
+      await setKv('emergencyWrap', encryptJson({ k: dk.toString('base64') }, combineWrapKeys(rk, ek)));
+      await setKv('check', encryptJson({ ok: true }, dk));
+      unlockedKey = dk;
+      armVaultLock();
+      return { ok: true };
     },
 
     getUserEmail: async () => {
