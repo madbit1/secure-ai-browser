@@ -909,8 +909,8 @@
             }
         }
         
-        function newTab() {
-            window.browserAPI.createTab(getHomepage());
+        async function newTab() {
+            window.browserAPI.createTab(await getHomepage());
         }
 
         // Containers: right-click "+ Tab" → pick an isolated session
