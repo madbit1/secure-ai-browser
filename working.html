@@ -186,19 +186,36 @@
 
         .tab.pinned {
             min-width: 0;
-            max-width: 44px;
-            padding: 6px 8px;
-            text-align: center;
+            width: 40px;
+            max-width: 40px;
+            padding: 6px 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             border-color: var(--accent);
         }
 
         .tab.pinned .pin-btn, .tab.pinned .tab-close, .tab.pinned .tab-title { display: none; }
+        .tab.pinned img { width: 16px !important; height: 16px !important; margin: 0 !important; }
+        .tab.pinned .container-dot { position: absolute; top: 2px; left: 2px; margin: 0; }
 
         .tab.pinned.active {
             box-shadow: 0 -2px 0 var(--success) inset;
         }
 
-        .tab-letter { font-weight: 700; color: var(--accent); text-transform: uppercase; }
+        .tab-letter {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: 6px;
+            background: var(--accent-dim);
+            font-weight: 700;
+            font-size: 11px;
+            color: var(--accent);
+            text-transform: uppercase;
+        }
 
         .tab.dragging { opacity: 0.35; }
 
@@ -824,6 +841,7 @@
             e.className = 'pw-error';
             e.textContent = msg;
             bar.appendChild(e);
+            if (typeof reportChromeHeight === 'function') reportChromeHeight();
         }
         function pwPromptDecide(action) {
             if (!pwPromptId) { hidePwPrompt(); return; }
@@ -1179,7 +1197,8 @@
             const h =
                 document.getElementById('toolbar').offsetHeight +
                 document.getElementById('tabs').offsetHeight +
-                document.getElementById('favoritesBar').offsetHeight;
+                document.getElementById('favoritesBar').offsetHeight +
+                document.getElementById('pwPrompt').offsetHeight;
             window.browserAPI.chromeHeight(h);
         }
         window.addEventListener('resize', reportChromeHeight);

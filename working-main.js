@@ -330,6 +330,10 @@ ipcMain.handle('zoom:reset', () => {
 const lastGesture = new Map(); // wc.id -> ms
 ipcMain.handle('user-gesture', (e) => { lastGesture.set(e.sender.id, Date.now()); });
 
+// Hosts whose in-page warning banner the user dismissed — keeps the
+// banner from popping back on every re-analysis of the same page.
+const warnDismissed = new Map(); // wc.id -> Set(host)
+
 function attachInputHandlers(wc) {
   // All devtools render into dtView and dock inside the page area.
   const host = getDtView();
@@ -941,6 +945,22 @@ function createTab(url = '', container = 'default') {
 
   attachInputHandlers(view.webContents);
   try { view.webContents.setZoomFactor(appSettings.pageZoom || 1); } catch (e) {}
+
+  // In-page warning banners signal their dismissal over a console marker —
+  // record the host so re-scans don't re-inject it on this tab.
+  view.webContents.on('console-message', (_e, _level, message) => {
+    if (message === '@@sab-warn-dismiss@@') {
+      const host = hostOf(view.webContents.getURL() || '');
+      if (host) {
+        if (!warnDismissed.has(view.webContents.id)) warnDismissed.set(view.webContents.id, new Set());
+        warnDismissed.get(view.webContents.id).add(host);
+      }
+    }
+  });
+  view.webContents.on('destroyed', () => {
+    warnDismissed.delete(view.webContents.id);
+    lastGesture.delete(view.webContents.id);
+  });
 
   // Handle downloads
   view.webContents.session.on('will-download', (event, item) => {
@@ -2488,6 +2508,11 @@ async function aiEnrichScan(url, webContents) {
         type: 'warn',
         message: `🤖 AI flagged ${hostOf(url)}: ${verdict.category} (${verdict.risk}/100) — ${verdict.reason}`
       });
+      // verdict text is embedded into the injected script — strip quote,
+      // template and markup chars so the payload can't break the script.
+      const vcat = verdict.category.replace(/['`$<]/g, '');
+      const vreason = verdict.reason.replace(/['`$<]/g, '');
+      const sev = verdict.risk >= 80 ? 'high' : 'elevated';
       await webContents.executeJavaScript(`
         if (!document.getElementById('ai-warning')) {
           const w = document.createElement('div');
@@ -2495,10 +2520,23 @@ async function aiEnrichScan(url, webContents) {
           w.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483646;' +
             'background:linear-gradient(90deg,#8b0000,#b32d00);color:#fff;padding:12px;' +
             'text-align:center;font:bold 14px sans-serif;';
-          w.innerHTML = '🤖 AI verdict: ${verdict.category.replace(/'/g, '')} — risk ${verdict.risk}/100. ' +
-            '${verdict.reason.replace(/'/g, '').replace(/</g, '')} ' +
-            '<button onclick="history.back()" style="margin-left:10px;padding:4px 12px;cursor:pointer;">← Leave</button>' +
-            '<button onclick="this.parentElement.remove()" style="margin-left:6px;padding:4px 12px;cursor:pointer;">Dismiss</button>';
+          w.textContent = '🤖 AI verdict: ${vcat} — risk ${verdict.risk}/100 (${sev}). ' +
+            '${vreason} ';
+          // Inline onclick= is killed by strict page CSP — attach handlers
+          // from script so the buttons work on every site.
+          const leave = document.createElement('button');
+          leave.textContent = '← Leave';
+          leave.style.cssText = 'margin-left:10px;padding:4px 12px;cursor:pointer;';
+          leave.addEventListener('click', () => history.back());
+          const dis = document.createElement('button');
+          dis.textContent = 'Dismiss';
+          dis.style.cssText = 'margin-left:6px;padding:4px 12px;cursor:pointer;';
+          dis.addEventListener('click', () => {
+            w.remove();
+            try { console.log('@@sab-warn-dismiss@@'); } catch (e) {}
+          });
+          w.appendChild(leave);
+          w.appendChild(dis);
           document.documentElement.appendChild(w);
         }`);
       threatDetector.protectionLevel = 'HIGH';
@@ -2840,8 +2878,10 @@ async function scanWebsiteForThreats(url, webContents) {
           </body>
         </html>
       `));
-    } else if (analysis.threats.length > 0) {
-      // Show warning but allow access
+    } else if (analysis.threats.length > 0 &&
+               !(warnDismissed.get(webContents.id) || new Set()).has(hostOf(url))) {
+      // Show warning but allow access — unless the user already dismissed
+      // the banner for this host (kept until the tab closes).
       const warningScript = `
         if (!document.getElementById('security-warning')) {
           const warning = document.createElement('div');
@@ -2861,7 +2901,10 @@ async function scanWebsiteForThreats(url, webContents) {
           const closeBtn = document.createElement('button');
           closeBtn.textContent = '×';
           closeBtn.style.cssText = 'float:right;background:none;border:none;color:white;font-size:16px;cursor:pointer;';
-          closeBtn.addEventListener('click', () => warning.remove());
+          closeBtn.addEventListener('click', () => {
+            warning.remove();
+            try { console.log('@@sab-warn-dismiss@@'); } catch (e) {}
+          });
           warning.appendChild(closeBtn);
           document.body.insertBefore(warning, document.body.firstChild);
         }
