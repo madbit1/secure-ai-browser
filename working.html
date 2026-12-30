@@ -547,6 +547,33 @@
         }
         ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); background-clip: padding-box; }
         ::-webkit-scrollbar-corner { background: transparent; }
+
+        /* Update download ring — bottom-right, Brave-style circular timer */
+        #updateRing {
+            display: none;
+            position: fixed;
+            right: 14px; bottom: 14px;
+            z-index: 4000;
+            width: 92px; height: 92px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 6px 24px rgba(0,0,0,.45);
+            align-items: center; justify-content: center;
+            flex-direction: column;
+        }
+        #updateRing.show { display: flex; }
+        #updateRing svg { width: 52px; height: 52px; transform: rotate(-90deg); }
+        #updateRing .ring-bg { fill: none; stroke: var(--border); stroke-width: 4; }
+        #updateRing .ring-fg {
+            fill: none; stroke: var(--accent); stroke-width: 4;
+            stroke-linecap: round;
+            stroke-dasharray: 113.1;
+            stroke-dashoffset: 113.1;
+            transition: stroke-dashoffset .3s;
+        }
+        #updateRing #updateRingPct { position: absolute; top: 22px; font-size: 11px; font-weight: 600; color: var(--text); }
+        #updateRing #updateRingEta { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
     </style>
 </head>
 <body>
@@ -573,6 +600,16 @@
 
     <div id="tabs"></div>
     <div id="containerMenu"></div>
+
+    <!-- Update download progress — circular ring + ETA, Brave-style -->
+    <div id="updateRing" title="Update downloading">
+        <svg viewBox="0 0 44 44">
+            <circle class="ring-bg" cx="22" cy="22" r="18"/>
+            <circle class="ring-fg" id="updateRingFg" cx="22" cy="22" r="18"/>
+        </svg>
+        <span id="updateRingPct">0%</span>
+        <span id="updateRingEta"></span>
+    </div>
 
     <div id="favoritesBar">
         <div class="fav-controls">
@@ -658,19 +695,58 @@
         function restartToUpdate() {
             if (window.browserAPI.updateRestart) window.browserAPI.updateRestart();
         }
+        // Circular progress ring — Brave-style. Ring fills with download
+        // %, ETA ticks under it from bytes/sec.
+        function showUpdateRing(show) {
+            const r = document.getElementById('updateRing');
+            if (r) r.classList.toggle('show', !!show);
+        }
+        function updateUpdateRing(info) {
+            const pct = Math.max(0, Math.min(100, (info && info.percent) || 0));
+            const fg = document.getElementById('updateRingFg');
+            const C = 2 * Math.PI * 18; // ~113.1
+            if (fg) fg.style.strokeDashoffset = String(C * (1 - pct / 100));
+            const el = document.getElementById('updateRingPct');
+            if (el) el.textContent = pct + '%';
+            const eta = document.getElementById('updateRingEta');
+            if (eta) {
+                let txt = 'starting…';
+                if (info && info.bytesPerSecond > 0 && info.total > 0) {
+                    const s = Math.ceil((info.total - info.transferred) / info.bytesPerSecond);
+                    txt = s >= 90 ? Math.ceil(s / 60) + 'm left' : s + 's left';
+                }
+                eta.textContent = txt;
+            }
+        }
         if (window.browserAPI.onUpdateEvent) {
             window.browserAPI.onUpdateEvent(ev => {
                 const btn = document.getElementById('updateBtn');
                 if (!btn) return;
                 if (ev.kind === 'downloaded') {
+                    showUpdateRing(false);
                     btn.style.display = '';
                     btn.title = `Update ${(ev.info && ev.info.version) || ''} ready — restart to install`;
                     btn.textContent = `⬆ ${(ev.info && ev.info.version) || 'Update'}`;
                     if (typeof showFavoriteNotification === 'function') {
-                        showFavoriteNotification(`⬆ Update ${(ev.info && ev.info.version) || ''} downloaded — press ⬆ Update to restart`);
+                        const dest = ev.info && ev.info.savedTo ? ` — installer also in Downloads` : '';
+                        showFavoriteNotification(`⬆ Update ${(ev.info && ev.info.version) || ''} downloaded${dest} — press ⬆ Update to restart`);
                     }
-                } else if (ev.kind === 'available' && typeof showFavoriteNotification === 'function') {
-                    showFavoriteNotification(`⬆ Downloading update ${(ev.info && ev.info.version) || ''} in the background…`);
+                } else if (ev.kind === 'available') {
+                    showUpdateRing(true);
+                    updateUpdateRing({ percent: 0 });
+                    if (typeof showFavoriteNotification === 'function') {
+                        showFavoriteNotification(`⬆ Downloading update ${(ev.info && ev.info.version) || ''} in the background…`);
+                    }
+                } else if (ev.kind === 'downloading') {
+                    showUpdateRing(true);
+                    updateUpdateRing(ev.info);
+                } else if (ev.kind === 'error' || ev.kind === 'none') {
+                    // Surface failures loudly — a stalled update must never
+                    // look like it's still working.
+                    showUpdateRing(false);
+                    if (ev.kind === 'error' && typeof showFavoriteNotification === 'function') {
+                        showFavoriteNotification(`Update failed: ${(ev.info && ev.info.message) || 'unknown error'}`);
+                    }
                 }
             });
             // If chrome reloaded after the download finished, restore the button

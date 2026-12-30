@@ -599,8 +599,29 @@ function setupAutoUpdate() {
   autoUpdater.on('checking-for-update', () => updateSend('checking'));
   autoUpdater.on('update-available', i => updateSend('available', { version: i.version }));
   autoUpdater.on('update-not-available', () => updateSend('none'));
-  autoUpdater.on('download-progress', p => updateSend('downloading', { percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', i => updateSend('downloaded', { version: i.version }));
+  autoUpdater.on('download-progress', p => updateSend('downloading', {
+    percent: Math.round(p.percent),
+    transferred: p.transferred, total: p.total,
+    bytesPerSecond: p.bytesPerSecond
+  }));
+  autoUpdater.on('update-downloaded', i => {
+    // electron-updater caches silently under %LOCALAPPDATA%\<name>-updater.
+    // Copy the finished installer to Downloads so the user has the file —
+    // and can run it manually if in-app install ever fails.
+    let savedTo = null;
+    try {
+      const pending = path.join(process.env.LOCALAPPDATA || app.getPath('userData'),
+        `${app.getName()}-updater`, 'pending');
+      const exes = fs.readdirSync(pending).filter(f => f.endsWith('.exe'))
+        .map(f => path.join(pending, f))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+      if (exes.length) {
+        savedTo = path.join(app.getPath('downloads'), path.basename(exes[0]));
+        fs.copyFileSync(exes[0], savedTo);
+      }
+    } catch (e) { /* copy is best-effort — quitAndInstall uses the cache */ }
+    updateSend('downloaded', { version: i.version, savedTo });
+  });
   autoUpdater.on('error', e => updateSend('error', { message: String(e.message || e) }));
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
   setTimeout(check, 15000);               // don't fight app startup

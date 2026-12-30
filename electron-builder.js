@@ -4,6 +4,10 @@
 module.exports = {
   appId: 'com.secureaibrowser.app',
   productName: 'Secure AI Browser',
+  // No spaces: GitHub sanitizes uploaded asset names (spaces -> dots),
+  // which left latest.yml pointing at a URL that 404s — every auto-update
+  // stalled mid-download. One name everywhere: file, yml, release asset.
+  artifactName: 'Secure-AI-Browser-Setup-${version}.${ext}',
   publish: {
     provider: 'github',
     owner: 'madbit1',
