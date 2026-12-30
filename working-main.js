@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor, Menu, MenuItem } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor, Menu, MenuItem, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -86,15 +86,54 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 
 // Keyboard shortcuts + context menu for a given webContents (tab views and
 // the chrome window itself). Both are gated by the persisted settings.
+// Detached devtools windows docked against the browser's right edge.
+// Tracked so they follow the window when it moves/resizes, and the browser
+// gets its width back when the last one closes.
+const dtSnapped = new Map(); // devtools BrowserWindow -> browser bounds before shrink
+function snapDevToolsWindow(win) {
+  win.setParentWindow(mainWindow);
+  const mb = mainWindow.getBounds();
+  const wa = screen.getDisplayMatching(mb).workArea;
+  const rightSpace = wa.x + wa.width - (mb.x + mb.width);
+  let preShrink = null;
+  if (rightSpace >= 420) {
+    win.setBounds({ x: mb.x + mb.width, y: mb.y, width: rightSpace, height: mb.height });
+  } else {
+    // No room beside the browser — take ~40% of its width so it reads as docked
+    const dw = Math.max(420, Math.floor(mb.width * 0.4));
+    if (mb.width - dw < 500) return; // browser too small to split — float instead
+    preShrink = { ...mb };
+    mainWindow.setBounds({ x: mb.x, y: mb.y, width: mb.width - dw, height: mb.height });
+    win.setBounds({ x: mb.x + mb.width - dw, y: mb.y, width: dw, height: mb.height });
+  }
+  dtSnapped.set(win, preShrink);
+  win.on('closed', () => {
+    const restore = dtSnapped.get(win);
+    dtSnapped.delete(win);
+    if (restore && dtSnapped.size === 0 && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBounds(restore);
+    }
+  });
+}
+function resnapDevToolsWindows() {
+  if (!dtSnapped.size || !mainWindow) return;
+  const mb = mainWindow.getBounds();
+  const wa = screen.getDisplayMatching(mb).workArea;
+  for (const win of dtSnapped.keys()) {
+    if (win.isDestroyed()) continue;
+    win.setBounds({ x: mb.x + mb.width, y: mb.y, width: Math.max(320, wa.x + wa.width - mb.x - mb.width), height: mb.height });
+  }
+}
+
 function attachInputHandlers(wc) {
   // A detached devtools window is a separate OS window — parent it to the
-  // browser so it always stays on top of our window and can't be lost
-  // behind other apps. (Docked devtools has no window; fromWebContents
-  // returns null and this is skipped.)
+  // browser so it always stays on top of our window, and snap it flush to
+  // the browser's right edge like a docked panel. (Docked devtools has no
+  // window; fromWebContents returns null and this is skipped.)
   wc.on('devtools-opened', () => {
     const dtwc = wc.devToolsWebContents;
     const win = dtwc && BrowserWindow.fromWebContents(dtwc);
-    if (win && win !== mainWindow) win.setParentWindow(mainWindow);
+    if (win && win !== mainWindow) snapDevToolsWindow(win);
   });
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
@@ -488,7 +527,9 @@ function createWindow() {
   // Handle window resize
   mainWindow.on('resize', () => {
     if (!chromeOverlay) layoutActiveView();
+    resnapDevToolsWindows();
   });
+  mainWindow.on('move', resnapDevToolsWindows);
   
   // Create first tab after window loads — restore the previous session
   mainWindow.webContents.once('did-finish-load', () => {
