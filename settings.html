@@ -988,9 +988,12 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Active Blocklist</div>
-                            <div class="setting-description">Domains blocked at the network layer — the same list is served via API for other browsers</div>
+                            <div class="setting-description">Domains blocked at the network layer — the same list is served via API for other browsers. Bundled list + upstream sync (StevenBlack hosts, weekly).<br><span id="blocklistUpd"></span></div>
                         </div>
-                        <span id="blocklistCount" class="setting-description"></span>
+                        <div>
+                            <span id="blocklistCount" class="setting-description"></span>
+                            <button class="btn" onclick="refreshBlocklist()" style="margin-left:10px;">Update now</button>
+                        </div>
                     </div>
                     <div class="setting-item" style="flex-direction: column; align-items: stretch;">
                         <div id="pluginsList"></div>
@@ -2817,7 +2820,19 @@
                 return;
             }
             const all = [...new Set(Object.values(data.lists).flat())];
-            if (counter) counter.textContent = all.length.toLocaleString() + ' domains';
+            if (api.blocklistStatus) {
+                api.blocklistStatus().then(st => {
+                    if (counter && st && st.ok) counter.textContent = st.count.toLocaleString() + ' domains';
+                    const upd = document.getElementById('blocklistUpd');
+                    if (upd && st) {
+                        upd.textContent = st.fetchedAt
+                            ? `Upstream: ${st.remoteCount.toLocaleString()} domains · fetched ${new Date(st.fetchedAt).toLocaleString()}`
+                            : 'Upstream: not fetched yet — press Update now';
+                    }
+                });
+            } else if (counter) {
+                counter.textContent = all.length.toLocaleString() + ' domains';
+            }
             const names = { trackers: '📡 Trackers', telemetry: '📊 Telemetry', malware_scam: '☠️ Malware / scam', fingerprinting: '🕵️ Fingerprinting', ads: '📢 Ads', malware: '☣️ Malware / phishing (threat intel)' };
             let html = `<div style="font-size:12px;color:var(--text-dim);margin-bottom:8px;">v${escapeHtml(String(data.version))} — updated ${escapeHtml(data.updated || '')} — sources: ${escapeHtml((data.sources || []).join(', '))}</div>`;
             const PREVIEW = 100;
@@ -2829,6 +2844,19 @@
                     '</div></details>';
             }
             container.innerHTML = html;
+        }
+
+        async function refreshBlocklist() {
+            const api = window.browserAPI;
+            if (!api || !api.blocklistRefresh) { uiAlert('Unavailable'); return; }
+            showNotification('Fetching upstream blocklist…', 'info');
+            const r = await api.blocklistRefresh();
+            if (r && r.ok) {
+                showNotification(`Blocklist updated — ${r.count.toLocaleString()} upstream domains`, 'success');
+            } else {
+                uiAlert('Update failed: ' + ((r && r.error) || 'unknown') + '\nThe bundled list keeps working either way.');
+            }
+            renderPluginsList();
         }
 
         function setPageZoom(v) {

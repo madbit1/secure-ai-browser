@@ -417,6 +417,7 @@
         .favdd-folder.collapsed::before { content: '▸ '; }
         .favdd-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; }
         .favdd-row:hover { background: var(--border); }
+        .favdd-row.sel { background: var(--border); outline: 1px solid var(--accent, #58a6ff); }
         .favdd-row a { flex: 1; min-width: 0; color: var(--text); text-decoration: none; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .favdd-row a:hover { text-decoration: underline; }
         .favdd-row .dom { color: var(--text-dim); font-size: 11px; max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1853,6 +1854,9 @@
                       (f.folder || '').toLowerCase().includes(q) ||
                       favAllTags(f).some(t => t.toLowerCase().includes(q)));
             counter.textContent = `${shown.length} of ${favorites.length}`;
+            // Keyboard selection state — Enter opens the top match
+            favddShown = shown;
+            favddSel = Math.min(favddSel, Math.max(shown.length - 1, 0));
 
             if (!shown.length) {
                 body.innerHTML = '<div style="color:var(--text-dim);padding:10px;font-size:13px;">' +
@@ -1874,19 +1878,14 @@
                 if (collapsed) return;
                 folders[name].forEach(fav => {
                     const row = document.createElement('div');
-                    row.className = 'favdd-row';
+                    row.className = 'favdd-row' + (shown.indexOf(fav) === favddSel ? ' sel' : '');
                     const a = document.createElement('a');
                     a.href = fav.url ? 'favitem://' + encodeURIComponent(fav.url) : '#';
                     a.textContent = fav.title || fav.url;
                     a.title = fav.url;
                     a.onclick = e => {
                         e.preventDefault();
-                        setFavDropdownOpen(false);
-                        if (/^https?:/i.test(fav.url)) {
-                            fav.visitCount = (fav.visitCount || 0) + 1;
-                            saveFavorites();
-                            window.browserAPI.navigate(fav.url);
-                        }
+                        openFavFromList(fav);
                     };
                     const dom = document.createElement('span');
                     dom.className = 'dom';
@@ -1928,6 +1927,18 @@
             });
         }
 
+        let favddShown = [], favddSel = 0;
+
+        function openFavFromList(fav) {
+            if (!fav) return;
+            setFavDropdownOpen(false);
+            if (/^https?:/i.test(fav.url)) {
+                fav.visitCount = (fav.visitCount || 0) + 1;
+                saveFavorites();
+                window.browserAPI.navigate(fav.url);
+            }
+        }
+
         function setFavDropdownOpen(open) {
             const dd = document.getElementById('favDropdown');
             dd.classList.toggle('open', open);
@@ -1947,7 +1958,18 @@
                 '<div class="favdd-head"><input placeholder="Search favorites…"><div class="count"></div></div>' +
                 '<div class="favdd-body"></div>' +
                 '<div class="favdd-foot"><a id="favddTagMode"></a> · <a id="favddTagAll">🏷 Tag all</a> · <a id="favddManage">Manage all in Settings →</a></div>';
-            dd.querySelector('.favdd-head input').oninput = renderFavDropdown;
+            const ddInput = dd.querySelector('.favdd-head input');
+            ddInput.oninput = () => { favddSel = 0; renderFavDropdown(); };
+            ddInput.onkeydown = e => {
+                if (e.key === 'ArrowDown') { e.preventDefault(); favddSel = Math.min(favddSel + 1, favddShown.length - 1); renderFavDropdown(); scrollFavSel(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); favddSel = Math.max(favddSel - 1, 0); renderFavDropdown(); scrollFavSel(); }
+                else if (e.key === 'Enter') { e.preventDefault(); openFavFromList(favddShown[favddSel]); }
+                else if (e.key === 'Escape') { e.preventDefault(); setFavDropdownOpen(false); }
+            };
+            function scrollFavSel() {
+                const sel = dd.querySelector('.favdd-row.sel');
+                if (sel) sel.scrollIntoView({ block: 'nearest' });
+            }
             const tagMode = dd.querySelector('#favddTagMode');
             tagMode.textContent = favAutoTagOn() ? '🏷 Auto-tag: AI' : '🏷 Auto-tag: manual';
             tagMode.onclick = () => {
@@ -2465,6 +2487,20 @@
                 );
                 
                 displayFilteredFavorites(filtered);
+            });
+
+            // Enter = open the top match straight from the bar
+            let lastFavFiltered = [];
+            const origDisplay = displayFilteredFavorites;
+            displayFilteredFavorites = function(list) {
+                lastFavFiltered = list;
+                origDisplay(list);
+            };
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && lastFavFiltered.length) {
+                    e.preventDefault();
+                    openFavFromList(lastFavFiltered[0]);
+                }
             });
         }
         

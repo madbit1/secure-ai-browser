@@ -575,14 +575,62 @@ function escapeHtml(s) {
 // Warning interstitial shown when the pre-navigation gate flags a site.
 // Load the shared protection list (same file the backend serves via
 // /plugins and /blocklist for other browsers/tools).
+// The bundled list never updates between releases, so it merges with a
+// cached upstream snapshot (StevenBlack unified hosts — long-maintained,
+// plain hosts-file format). Bundled entries can't be lost to upstream.
+const remoteBlocklistPath = () => path.join(app.getPath('userData'), 'blocklist_remote.json');
+
+function loadRemoteBlocklistCache() {
+  try { return JSON.parse(fs.readFileSync(remoteBlocklistPath(), 'utf8')); }
+  catch (e) { return null; }
+}
+
 function loadBlocklist() {
+  let base;
   try {
     const raw = fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8');
     const data = JSON.parse(raw);
-    return [...new Set(Object.values(data.lists || {}).flat())];
+    base = new Set(Object.values(data.lists || {}).flat());
   } catch (e) {
-    return ['doubleclick.net', 'scorecardresearch.com', 'quantserve.com', 'outbrain.com'];
+    base = new Set(['doubleclick.net', 'scorecardresearch.com', 'quantserve.com', 'outbrain.com']);
   }
+  const remote = loadRemoteBlocklistCache();
+  if (remote && Array.isArray(remote.domains)) remote.domains.forEach(d => base.add(d));
+  return [...base];
+}
+
+// Fetch the upstream list, cache it, rebuild the live set. Refuses to
+// accept a suspiciously small response — a truncated/poisoned fetch
+// must not silently gut protection.
+async function refreshRemoteBlocklist() {
+  try {
+    const res = await axios.get(
+      'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts',
+      { timeout: 30000, responseType: 'text' }
+    );
+    const domains = new Set();
+    for (const line of String(res.data || '').split('\n')) {
+      const l = line.trim();
+      if (!l || l.startsWith('#')) continue;
+      const m = l.match(/^(?:0\.0\.0\.0|127\.0\.0\.1)\s+([a-z0-9][a-z0-9.-]*[a-z0-9])$/i);
+      if (m && m[1] !== 'localhost' && m[1].includes('.')) domains.add(m[1].toLowerCase());
+    }
+    if (domains.size < 10000) throw new Error('upstream list suspiciously small — not caching');
+    const cache = { fetchedAt: new Date().toISOString(), source: 'StevenBlack/hosts', domains: [...domains] };
+    fs.writeFileSync(remoteBlocklistPath(), JSON.stringify(cache));
+    blockSet = new Set(loadBlocklist());
+    return { ok: true, count: domains.size, fetchedAt: cache.fetchedAt };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+// Weekly refresh — checked once at startup; failures keep the last cache.
+function maybeRefreshBlocklist() {
+  const cached = loadRemoteBlocklistCache();
+  const stale = !cached || !cached.fetchedAt ||
+    (Date.now() - Date.parse(cached.fetchedAt)) > 7 * 24 * 60 * 60 * 1000;
+  if (stale) refreshRemoteBlocklist().catch(() => {});
 }
 
 // Plain-language explanation per threat type — the technical type names
@@ -2921,6 +2969,19 @@ ipcMain.handle('plugins:list', () => {
   }
 });
 
+ipcMain.handle('blocklist:status', () => {
+  const remote = loadRemoteBlocklistCache();
+  return {
+    ok: true,
+    count: blockSet.size,
+    remoteCount: remote && remote.domains ? remote.domains.length : 0,
+    fetchedAt: (remote && remote.fetchedAt) || null,
+    source: (remote && remote.source) || null
+  };
+});
+
+ipcMain.handle('blocklist:refresh', () => refreshRemoteBlocklist());
+
 ipcMain.handle('pin-tab', (e, index) => {
   if (index >= 0 && index < tabs.length) {
     tabs[index].pinned = !tabs[index].pinned;
@@ -3602,6 +3663,7 @@ function applyProxyAllSessions(cfg) {
 async function setupAdvancedPrivacyProtection() {
   const blocklist = loadBlocklist();
   blockSet = new Set(blocklist); // module-level: shared with the nav gate
+  maybeRefreshBlocklist(); // weekly upstream sync — fire-and-forget
   hardenSession(session.defaultSession);
   // Enhanced IP protection
   await cookieHandler.enhanceIpProtection(session.defaultSession);
