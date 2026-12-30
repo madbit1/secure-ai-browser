@@ -741,6 +741,16 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Unlock alerts</div>
+                            <div class="setting-description">POST a notification on every vault unlock attempt — success or failure. Paste a webhook URL (Discord channel, Telegram bot, n8n, IFTTT). Only event + outcome is sent — never passwords.</div>
+                        </div>
+                        <div>
+                            <input type="url" placeholder="https://webhook.url/..." id="vaultWebhookInput" style="width:220px;margin-right:5px;" onchange="saveVaultWebhook()">
+                            <button class="btn" onclick="testVaultWebhook()">Test</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Quick Add Password</div>
                             <div class="setting-description">Add a new password entry</div>
                         </div>
@@ -1808,6 +1818,33 @@
             }
             refreshTwoFactorStatus();
             refreshEmailCodeStatus();
+        }
+        // Unlock alerts webhook — stored in app settings, not the vault
+        async function saveVaultWebhook() {
+            const api = window.browserAPI;
+            if (!api || !api.appSetSetting) return;
+            const url = document.getElementById('vaultWebhookInput').value.trim();
+            if (url && !/^https?:\/\//i.test(url)) {
+                uiAlert('Webhook must be an http(s) URL');
+                return;
+            }
+            await api.appSetSetting('vaultAlertWebhook', url);
+            showNotification(url ? 'Unlock alerts enabled' : 'Unlock alerts off', 'success');
+        }
+        async function testVaultWebhook() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultAlertTest) return;
+            await saveVaultWebhook();
+            const r = await api.vaultAlertTest();
+            if (r && r.ok) showNotification('Test alert sent — check your webhook', 'success');
+            else uiAlert('Set a webhook URL first');
+        }
+        if (window.browserAPI && window.browserAPI.appGetSettings) {
+            window.browserAPI.appGetSettings().then(s => {
+                if (s && s.vaultAlertWebhook) {
+                    document.getElementById('vaultWebhookInput').value = s.vaultAlertWebhook;
+                }
+            });
         }
         refreshEmailCodeStatus();
         refreshTwoFactorStatus();

@@ -100,8 +100,30 @@ let appSettings = {
   // Ctrl+wheel zoom per tab; this is the starting level.
   pageZoom: 1.0,
   // Chrome UI density: 'compact' | 'normal' | 'large' — text/button size.
-  uiScale: 'normal'
+  uiScale: 'normal',
+  // Webhook that receives a POST on every vault unlock attempt — success or
+  // failure. Point it at Discord/Telegram/n8n/IFTTT etc. Empty = off.
+  vaultAlertWebhook: ''
 };
+
+// Vault unlock alerts — fire-and-forget POST to the configured webhook.
+// Payload is deliberately minimal: event + outcome only, NEVER secrets.
+// This alerts on access; it cannot block unlocks (that needs a server).
+function vaultAlert(event, ok) {
+  const url = appSettings.vaultAlertWebhook;
+  if (!url) return;
+  const payload = {
+    text: `Secure AI Browser vault: ${event} — ${ok ? 'OK' : 'FAILED'}`,
+    event, ok, app: 'secure-ai-browser', version: app.getVersion(),
+    time: new Date().toISOString()
+  };
+  try {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 5000);
+    fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: ctrl.signal }).catch(() => {});
+  } catch (e) { /* alerts must never break unlock */ }
+}
 
 function loadAppSettings() {
   try {
@@ -150,6 +172,12 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
     appSettings.uiScale = ['compact', 'normal', 'large'].includes(v) ? v : 'normal';
     saveAppSettings();
     try { mainWindow.webContents.send('ui-scale', appSettings.uiScale); } catch (e) {}
+    return appSettings;
+  }
+  if (key === 'vaultAlertWebhook') {
+    const v = String(value || '').trim();
+    appSettings.vaultAlertWebhook = /^https?:\/\//i.test(v) ? v : '';
+    saveAppSettings();
     return appSettings;
   }
   appSettings[key] = key === 'vaultAutoLockMin' ? Math.max(1, Number(value) || 10) : !!value;
@@ -1890,25 +1918,35 @@ async function getVault() {
   return vaultApi;
 }
 
+// Unlock-affecting calls route through this so every attempt — good or bad —
+// hits the alert webhook exactly once.
+async function vaultUnlockCall(event, fn) {
+  const r = await fn();
+  vaultAlert(event, !!(r && r.ok));
+  return r;
+}
+
 ipcMain.handle('vault:init', async (_e, { masterPassword, email }) =>
-  (await getVault()).initializeVault({ masterPassword, userEmail: email }));
+  vaultUnlockCall('init+unlock', async () => (await getVault()).initializeVault({ masterPassword, userEmail: email })));
 ipcMain.handle('vault:unlock', async (_e, { masterPassword }) =>
-  (await getVault()).unlockVault({ masterPassword }));
+  vaultUnlockCall('unlock', async () => (await getVault()).unlockVault({ masterPassword })));
 ipcMain.handle('vault:lock', async () => (await getVault()).lock());
 ipcMain.handle('vault:addEntry', async (_e, entry) => (await getVault()).addEntry(entry));
 ipcMain.handle('vault:listEntries', async () => (await getVault()).listEntries());
 ipcMain.handle('vault:deleteEntry', async (_e, id) => (await getVault()).deleteEntry(id));
 ipcMain.handle('vault:requestPasswordReset', async () => (await getVault()).requestPasswordReset());
 ipcMain.handle('vault:resetWithSecret', async (_e, { secretKey, newMasterPassword }) =>
-  (await getVault()).resetWithSecret({ secretKey, newMasterPassword }));
+  vaultUnlockCall('reset+unlock', async () => (await getVault()).resetWithSecret({ secretKey, newMasterPassword })));
 ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecoveryInfo());
 ipcMain.handle('vault:getUserEmail', async () => (await getVault()).getUserEmail());
 ipcMain.handle('vault:setUserEmail', async (_e, { email }) => (await getVault()).setUserEmail({ email }));
 ipcMain.handle('vault:twoFactorStatus', async () => (await getVault()).twoFactorStatus());
 ipcMain.handle('vault:enableTwoFactor', async (_e, { masterPassword, recoveryKey, emailCode }) => (await getVault()).enableTwoFactor({ masterPassword, recoveryKey, emailCode }));
 ipcMain.handle('vault:disableTwoFactor', async (_e, { masterPassword, recoveryKey, emailCode }) => (await getVault()).disableTwoFactor({ masterPassword, recoveryKey, emailCode }));
-ipcMain.handle('vault:unlockTwoFactor', async (_e, { masterPassword, second }) => (await getVault()).unlockTwoFactor({ masterPassword, second }));
-ipcMain.handle('vault:resetTwoFactor', async (_e, { newMasterPassword, recoveryKey, emailCode }) => (await getVault()).resetTwoFactor({ newMasterPassword, recoveryKey, emailCode }));
+ipcMain.handle('vault:unlockTwoFactor', async (_e, { masterPassword, second }) =>
+  vaultUnlockCall('2fa-unlock', async () => (await getVault()).unlockTwoFactor({ masterPassword, second })));
+ipcMain.handle('vault:resetTwoFactor', async (_e, { newMasterPassword, recoveryKey, emailCode }) =>
+  vaultUnlockCall('2fa-reset', async () => (await getVault()).resetTwoFactor({ newMasterPassword, recoveryKey, emailCode })));
 ipcMain.handle('vault:generateEmailCode', async (_e, { recoveryKey } = {}) => (await getVault()).generateEmailCode({ recoveryKey }));
 ipcMain.handle('vault:revokeEmailCode', async () => (await getVault()).revokeEmailCode());
 ipcMain.handle('vault:emailCodeStatus', async () => (await getVault()).emailCodeStatus());
@@ -2056,7 +2094,12 @@ ipcMain.handle('password-save:decide', async (_e, { id, action, secret }) => {
 });
 
 ipcMain.handle('vault:unlockRecovery', async (_e, { secretKey }) =>
-  (await getVault()).unlockWithRecovery({ secretKey }));
+  vaultUnlockCall('recovery-unlock', async () => (await getVault()).unlockWithRecovery({ secretKey })));
+
+ipcMain.handle('vault:alertTest', async () => {
+  vaultAlert('test', true);
+  return { ok: !!appSettings.vaultAlertWebhook };
+});
 
 // --- .secx extensions: our own single-file format -----------------------
 // A .secx file is JSON: { name, version, description, matches: [glob],
