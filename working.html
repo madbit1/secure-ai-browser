@@ -147,8 +147,8 @@
             padding: 6px 26px 6px 10px;
             cursor: pointer;
             position: relative;
-            min-width: 120px;
-            max-width: 200px;
+            min-width: 110px;
+            max-width: 160px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -502,7 +502,6 @@
         <button data-tb="downloads" onclick="openDownloads()" title="Open Downloads Folder">📁</button>
         <button data-tb="plugins" onclick="openPluginsPage()" title="Protection list (blocklist + API)">🧩</button>
         <button data-tb="reader" onclick="toggleReader()" title="Reader mode — clean article view">📖</button>
-        <button data-tb="theme" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark theme">🌙</button>
         <button data-tb="help" onclick="openHelp()" title="Help & how protection works">❓</button>
         <button id="updateBtn" onclick="restartToUpdate()" style="display:none;background:var(--success);color:#fff;font-weight:600;" title="Update ready — restart to install">⬆ Update</button>
         <button onclick="openSettings()" title="Settings">⚙️</button>
@@ -892,22 +891,14 @@
             const img = localStorage.getItem('browser-bg-image');
             document.body.classList.toggle('bg-image', !!img);
             document.body.style.backgroundImage = img ? `url("${img}")` : '';
-            const tbtn = document.getElementById('themeBtn');
-            if (tbtn) tbtn.textContent = theme === 'dark' ? '🌙' : '☀️';
         }
         applyAppearance();
-
-        function toggleTheme() {
-            const next = resolveTheme() === 'dark' ? 'light' : 'dark';
-            localStorage.setItem('browser-theme', next);
-            applyAppearance();
-        }
 
         // Toolbar customization — which buttons are visible (Settings → Toolbar)
         const TOOLBAR_DEFAULTS = {
             back: true, forward: true, reload: true, home: true, star: true,
             go: true, newtab: true, tortoggle: true,
-            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, theme: true, help: true
+            scan: true, torcheck: true, downloads: true, plugins: true, reader: true, help: true
         };
         // Chrome height is pushed to the main process so the BrowserView is
         // laid out below the REAL chrome — not a hardcoded 140px. Must fire on
@@ -1716,17 +1707,11 @@
                 folders[folder].push(fav);
             });
             
-            // Pinned group first, then folders alphabetically
+            // Pinned group first, then folders alphabetically. Folder names
+            // are NOT rendered in the bar (they were visual noise) — the
+            // grouping only affects order; folders live in the ▾ All menu.
             Object.keys(folders).sort((a, b) =>
                 a === '⭐ Pinned' ? -1 : b === '⭐ Pinned' ? 1 : a.localeCompare(b)).forEach(folderName => {
-                if (Object.keys(folders).length > 1) {
-                    // Add folder separator
-                    const folderSeparator = document.createElement('span');
-                    folderSeparator.style.cssText = 'color: var(--text-dim); font-size: 10px; margin: 0 8px; border-left: 1px solid var(--border); padding-left: 8px;';
-                    folderSeparator.textContent = folderName;
-                    favoritesList.appendChild(folderSeparator);
-                }
-                
                 folders[folderName].forEach((fav, index) => {
                     const favElement = document.createElement('a');
                     favElement.className = 'fav-item';

@@ -12,6 +12,9 @@
     box-sizing: border-box;
   }
   #sep:hover, #sep.drag { background: #5f6368; }
+  :root[data-theme="light"] #sep { background: #d0d7de; border-left-color: #afb8c1; }
+  :root[data-theme="light"] #sep:hover,
+  :root[data-theme="light"] #sep.drag { background: #afb8c1; }
 </style>
 </head>
 <body>
@@ -29,6 +32,14 @@
   const end = () => { s.classList.remove('drag'); window.dtSplit && dtSplit.up(); };
   s.addEventListener('pointerup', end);
   s.addEventListener('pointercancel', end);
+
+  // Follow the app theme (shared file:// localStorage).
+  try {
+    const t = localStorage.getItem('browser-theme') || 'system';
+    document.documentElement.dataset.theme = t === 'system'
+      ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+      : t;
+  } catch (e) {}
 </script>
 </body>
 </html>

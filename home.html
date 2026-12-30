@@ -130,6 +130,62 @@
             text-decoration: none;
         }
         .support a:hover { border-color: var(--success); color: var(--success); }
+
+        /* Support methods — revealed on demand, not a separate tab */
+        #supportSection { display: none; width: min(640px, 92vw); margin-top: 22px; }
+        #supportSection.show { display: block; }
+        #supportSection .method {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 14px 18px;
+            margin-bottom: 12px;
+        }
+        #supportSection .method h3 { font-size: 14px; margin: 0 0 4px; }
+        #supportSection .method p { color: var(--text-dim); font-size: 12px; margin: 0 0 10px; line-height: 1.5; }
+        #supportSection .btn {
+            display: inline-block;
+            padding: 6px 16px;
+            background: var(--accent-dim);
+            color: #fff;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        #supportSection .btn.recommended { background: var(--success); }
+        #supportSection .tag {
+            font-size: 10px;
+            color: var(--success);
+            border: 1px solid var(--success);
+            border-radius: 9px;
+            padding: 1px 7px;
+            margin-left: 6px;
+            vertical-align: middle;
+        }
+        .addr {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 10px;
+            margin-bottom: 6px;
+        }
+        .addr .coin { font-weight: 600; font-size: 12px; min-width: 44px; }
+        .addr code { flex: 1; font-family: Consolas, monospace; font-size: 11px; word-break: break-all; }
+        .addr button {
+            padding: 3px 10px;
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .addr button:hover { border-color: var(--accent); color: var(--accent); }
+        .hidden { display: none !important; }
     </style>
 </head>
 <body>
@@ -147,15 +203,39 @@
     <div class="tiles">
         <a class="tile" href="secure://settings#help"><span class="icon">📖</span><span class="name">Help &amp; Guide</span></a>
         <a class="tile" href="secure://settings"><span class="icon">⚙️</span><span class="name">Settings</span></a>
-        <a class="tile" id="tileSupport" href="secure://donate"><span class="icon">💜</span><span class="name">Support</span></a>
+        <a class="tile" id="tileSupport" href="#support"><span class="icon">💜</span><span class="name">Support</span></a>
         <a class="tile" href="https://github.com/madbit1/secure-ai-browser" target="_blank"><span class="icon">⭐</span><span class="name">GitHub</span></a>
     </div>
 
     <div class="support" id="supportCard">
         <button class="dismiss" id="dismissSupport" title="Don't show this again — it stays in Help → Support the Project">×</button>
         <p>This browser is free and community-funded — no ads, no trackers, no sponsored defaults.</p>
-        <a href="secure://donate">Support the project</a>
+        <a href="#support" id="supportOpen">Support the project</a>
     </div>
+
+    <section id="supportSection" aria-label="Ways to support">
+        <div class="method" id="m-github">
+            <h3>GitHub Sponsors <span class="tag">Recommended</span></h3>
+            <p>Recurring or one-time sponsorship — zero fees, and it counts toward the
+               adoption signals that qualify the project for a free code-signing cert.</p>
+            <a class="btn recommended" id="btn-github" href="#" target="_blank">Sponsor on GitHub</a>
+        </div>
+        <div class="method" id="m-kofi">
+            <h3>Ko-fi</h3>
+            <p>One-off donations via PayPal or card — no account needed.</p>
+            <a class="btn" id="btn-kofi" href="#" target="_blank">Donate on Ko-fi</a>
+        </div>
+        <div class="method" id="m-paypal">
+            <h3>PayPal</h3>
+            <p>Send directly via PayPal.me.</p>
+            <a class="btn" id="btn-paypal" href="#" target="_blank">Donate via PayPal</a>
+        </div>
+        <div class="method" id="m-crypto">
+            <h3>Crypto</h3>
+            <p>Click an address to copy it.</p>
+            <div id="crypto-list"></div>
+        </div>
+    </section>
 
 <script>
     document.getElementById('searchForm').addEventListener('submit', (e) => {
@@ -190,11 +270,69 @@
         document.getElementById('tileSupport')?.remove();
     }
     try { if (localStorage.getItem(SUPPORT_KEY)) hideSupport(); } catch (e) {}
-    document.getElementById('dismissSupport').addEventListener('click', (e) => {
+    document.getElementById('dismissSupport')?.addEventListener('click', (e) => {
         e.preventDefault();
         try { localStorage.setItem(SUPPORT_KEY, '1'); } catch (e2) {}
         hideSupport();
     });
+
+    // ── Donation destinations (update when accounts are set up) ─────
+    const LINKS = {
+        githubSponsors: 'https://github.com/sponsors/madbit1',
+        kofi:           'KOFI_USERNAME_HERE',
+        paypal:         'PAYPAL_ME_LINK_HERE'
+    };
+    const CRYPTO = [
+        { coin: 'BTC',  address: 'bc1qYOUR_BITCOIN_ADDRESS_HERE' },
+        { coin: 'ETH',  address: '0xYOUR_ETHEREUM_ADDRESS_HERE' },
+        { coin: 'USDT', address: 'TYOUR_TRON_USDT_ADDRESS_HERE' }
+    ];
+
+    const isPlaceholder = (v) => !v || /YOUR_|_HERE|example\./i.test(v);
+    let supportBuilt = false;
+    function showSupport() {
+        const sec = document.getElementById('supportSection');
+        sec.classList.add('show');
+        if (!supportBuilt) {
+            supportBuilt = true;
+            for (const [id, url] of [
+                ['github', LINKS.githubSponsors],
+                ['kofi',   LINKS.kofi],
+                ['paypal', LINKS.paypal]
+            ]) {
+                if (isPlaceholder(url)) document.getElementById('m-' + id).classList.add('hidden');
+                else document.getElementById('btn-' + id).href = url;
+            }
+            const list = document.getElementById('crypto-list');
+            const real = CRYPTO.filter(c => !isPlaceholder(c.address));
+            if (!real.length) document.getElementById('m-crypto').classList.add('hidden');
+            else for (const c of real) {
+                const row = document.createElement('div');
+                row.className = 'addr';
+                row.innerHTML = '<span class="coin"></span><code></code>';
+                row.querySelector('.coin').textContent = c.coin;
+                row.querySelector('code').textContent = c.address;
+                const btn = document.createElement('button');
+                btn.textContent = 'Copy';
+                btn.onclick = () => {
+                    navigator.clipboard.writeText(c.address);
+                    btn.textContent = 'Copied';
+                    setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+                };
+                row.appendChild(btn);
+                list.appendChild(row);
+            }
+        }
+        sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    document.getElementById('supportOpen')?.addEventListener('click', (e) => {
+        e.preventDefault(); showSupport();
+    });
+    document.getElementById('tileSupport')?.addEventListener('click', (e) => {
+        e.preventDefault(); showSupport();
+    });
+    // Deep link: secure://home#support arrives with the hash set.
+    if (location.hash === '#support') showSupport();
 </script>
 </body>
 </html>

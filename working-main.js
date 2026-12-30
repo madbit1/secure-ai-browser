@@ -610,8 +610,11 @@ function layoutActiveView() {
       width: Math.max(0, baseW - dockedW),
       height: Math.max(0, bounds.height - y)
     });
-    // Tab switches re-add page views above the devtools view — keep it on top
-    if (dockedW) mainWindow.setTopBrowserView(dtView);
+    // Tab switches re-add page views above the devtools view — keep it on
+    // top, but only if it's actually attached (setBrowserView swaps can
+    // leave it detached on some lifecycle edges — unguarded this throws).
+    if (dockedW && dtView.webContents.getOwnerWindow() === mainWindow)
+      mainWindow.setTopBrowserView(dtView);
   }
 }
 
@@ -619,9 +622,13 @@ function layoutActiveView() {
 // map to bundled files. Central so navigate()/goBack/homepage all agree.
 function loadInternalPage(view, url) {
   const u = String(url);
-  if (u.startsWith('secure://home')) view.webContents.loadFile('home.html');
-  else if (u.startsWith('secure://donate')) view.webContents.loadFile('donate.html');
-  else if (u.startsWith('secure://settings')) {
+  // secure://donate is an alias for the support section on the start page
+  if (u.startsWith('secure://donate')) {
+    view.webContents.loadFile('home.html', { hash: 'support' });
+  } else if (u.startsWith('secure://home')) {
+    const hash = u.includes('#') ? u.split('#')[1] : '';
+    view.webContents.loadFile('home.html', hash ? { hash } : {});
+  } else if (u.startsWith('secure://settings')) {
     const hash = u.includes('#') ? u.split('#')[1] : '';
     view.webContents.loadFile('settings.html', hash ? { hash } : {});
   }
@@ -647,11 +654,16 @@ function loadHomeInView(view) {
 function createTab(url = '', container = 'default') {
   if (!url) url = appSettings.homepage || 'secure://home';
 
+  // secure://donate is an alias for the support section of the start page —
+  // normalize early so dedupe lands on the home tab, not a phantom donate tab.
+  if (url.startsWith('secure://donate')) url = 'secure://home#support';
+
   // Internal pages are singletons — a third "Support" or "Settings" tab
   // just annoys; focus the existing one (and apply any #section hash).
   if (url.startsWith('secure://')) {
     const base = url.split('#')[0];
-    const idx = tabs.findIndex(t => (t.url || '').split('#')[0] === base);
+    const idx = tabs.findIndex(t => (t.url || '').split('#')[0] === base ||
+      (base === 'secure://home' && (t.url || '').startsWith('secure://donate')));
     if (idx >= 0) {
       switchTab(idx);
       if (url.includes('#')) loadInternalPage(tabs[idx].view, url);
@@ -871,14 +883,10 @@ function createTab(url = '', container = 'default') {
     tabs[activeTabIndex].title = 'Settings';
     tabs[activeTabIndex].url = url;
     updateTabsList();
-  } else if (url.startsWith('secure://donate')) {
-    view.webContents.loadFile('donate.html');
-    tabs[activeTabIndex].title = 'Support the Project';
-    tabs[activeTabIndex].url = url;
-    updateTabsList();
   } else if (url.startsWith('secure://home')) {
-    view.webContents.loadFile('home.html');
-    tabs[activeTabIndex].title = 'New Tab';
+    const hash = url.includes('#') ? url.split('#')[1] : '';
+    view.webContents.loadFile('home.html', hash ? { hash } : {});
+    tabs[activeTabIndex].title = url.includes('#support') ? 'Support the Project' : 'New Tab';
     tabs[activeTabIndex].url = url;
     updateTabsList();
   } else if (/^https?:/i.test(url) || url === 'about:blank') {
