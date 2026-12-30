@@ -206,11 +206,22 @@
         }
     }
 
-    // Match the theme the settings page resolved (stored by the app).
-    try {
-        const t = (localStorage.getItem('theme') || '').toLowerCase();
-        if (t === 'light') document.documentElement.dataset.theme = 'light';
-    } catch (e) { /* default dark */ }
+    // Match the app theme — same localStorage key the chrome uses
+    // (shared file:// origin), 'system' resolves via prefers-color-scheme.
+    function applyTheme() {
+        try {
+            const t = localStorage.getItem('browser-theme') || 'system';
+            document.documentElement.dataset.theme = t === 'system'
+                ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                : t;
+        } catch (e) { /* default dark */ }
+    }
+    applyTheme();
+    // Toolbar's 🌙 toggle updates localStorage — storage events reach all
+    // same-origin internal pages, so theme changes apply live.
+    window.addEventListener('storage', (e) => {
+        if (e.key === 'browser-theme') applyTheme();
+    });
 </script>
 </body>
 </html>
