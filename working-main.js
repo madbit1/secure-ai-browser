@@ -3244,9 +3244,16 @@ function hardenSession(ses) {
     headers['Sec-CH-UA-Mobile'] = '?0';
     headers['Sec-CH-UA-Platform'] = '"Windows"';
     headers['Accept-Language'] = 'en-US,en;q=0.9';
-    // Block Third-Party Cookies: don't send stored cookies cross-site.
+    // Block Third-Party Cookies: don't send stored cookies cross-site —
+    // except challenge providers: the Cloudflare/hCaptcha iframe needs its
+    // own cookies to finish verification, stripping them loops the page
+    // on "Just a moment…" forever (same reason CHALLENGE_SUFFIXES exists).
     if (appSettings.blockCookies && isThirdParty(details)) {
-      delete headers['cookie']; delete headers['Cookie'];
+      let reqHost = '';
+      try { reqHost = new URL(details.url).hostname; } catch (e) {}
+      if (!CHALLENGE_SUFFIXES.some(s => reqHost === s || reqHost.endsWith('.' + s))) {
+        delete headers['cookie']; delete headers['Cookie'];
+      }
     }
     callback({ requestHeaders: headers });
   });
@@ -3308,9 +3315,15 @@ function hardenSession(ses) {
     delete responseHeaders['x-google-debug'];
     delete responseHeaders['x-analytics-debug'];
 
-    // Block Third-Party Cookies: don't let cross-site responses store them.
+    // Block Third-Party Cookies: don't let cross-site responses store them —
+    // challenge providers exempted (verification cookies must persist or the
+    // check loops forever).
     if (appSettings.blockCookies && isThirdParty(details)) {
-      delete responseHeaders['set-cookie']; delete responseHeaders['Set-Cookie'];
+      let reqHost = '';
+      try { reqHost = new URL(details.url).hostname; } catch (e) {}
+      if (!CHALLENGE_SUFFIXES.some(s => reqHost === s || reqHost.endsWith('.' + s))) {
+        delete responseHeaders['set-cookie']; delete responseHeaders['Set-Cookie'];
+      }
     }
 
     callback({ responseHeaders });
