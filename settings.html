@@ -632,6 +632,23 @@
                     </div>
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
                         <div>
+                            <div class="setting-label">Snoop check — is my exit relay tampering?</div>
+                            <div class="setting-description">
+                                Shows your live circuit's 3 hops (with Tor Project flags) and probes for
+                                <b>active tampering</b>: fixed-content pages fetched through Tor vs. direct —
+                                an exit injecting scripts or stripping content can't hide. HTTPS can't be
+                                modified silently (cert checks fail closed); passive logging can't be detected
+                                from any client — that's what the 3-hop design protects against.
+                            </div>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+                            <button class="btn" onclick="runSnoopCheck()">🕵️ Run snoop check</button>
+                            <span id="snoopStatus" style="font-size:12px;color:var(--text-dim);"></span>
+                        </div>
+                        <div id="snoopResult" style="display:none;margin-top:10px;font-size:12.5px;line-height:1.7;"></div>
+                    </div>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div>
                             <div class="setting-label">Bridges (censored networks)</div>
                             <div class="setting-description">
                                 If Tor is blocked where you are, bridges hide the connection.
@@ -1621,6 +1638,56 @@
                 intervalInput.disabled = true;
                 showNotification('Auto-rotate off', 'info');
             }
+        }
+
+        async function runSnoopCheck() {
+            const api = window.browserAPI;
+            const status = document.getElementById('snoopStatus');
+            const box = document.getElementById('snoopResult');
+            if (!api || !api.torSnoopCheck) { status.textContent = 'Unavailable'; return; }
+            status.textContent = 'Checking circuit + probing for tampering…';
+            box.style.display = 'none';
+            const r = await api.torSnoopCheck();
+            if (!r.torActive) {
+                status.textContent = 'Tor is not active — enable it first';
+                return;
+            }
+            const flagTxt = h => {
+                const bits = [];
+                if (h.badExit) bits.push('<b style="color:#f85149">BAD EXIT (Tor Project flagged)</b>');
+                if (h.flags && h.flags.length) bits.push(h.flags.join(','));
+                return bits.join(' · ');
+            };
+            let html = '<b>Circuit (' + (r.circuitCount || 1) + ' open, showing 1):</b><br>';
+            for (const h of r.hops) {
+                const name = escapeHtml(h.nickname || h.controlNickname || h.fingerprint.slice(0, 8));
+                html += `&nbsp;&nbsp;${h.position}: <b>${name}</b>` +
+                    (h.country ? ` <span style="color:var(--text-dim)">[${h.country}]</span>` : '') +
+                    ` <span style="font-family:monospace;font-size:11px;color:var(--text-dim)">${(h.fingerprint || '').slice(0, 12)}…</span>` +
+                    (flagTxt(h) ? ` <span style="color:var(--text-dim)">(${flagTxt(h)})</span>` : '') + '<br>';
+            }
+            if (!r.hops.length) html += '&nbsp;&nbsp;<i>control port did not report a built circuit — try again</i><br>';
+            html += '<br><b>Tampering probes (Tor vs. direct bytes):</b><br>';
+            for (const p of r.probes) {
+                const icon = p.status === 'clean' ? '✅' : p.status === 'modified' ? '🚨' : '⚠️';
+                html += `&nbsp;&nbsp;${icon} ${escapeHtml(p.url)} — ${escapeHtml(p.detail)}<br>`;
+            }
+            html += '<br>';
+            if (r.verdict === 'tampered') {
+                html += '<b style="color:#f85149">🚨 Exit relay is tampering with content.</b> ' +
+                    '<a style="color:var(--accent);cursor:pointer" onclick="newTorIdentity()">Get a New Identity now</a> ' +
+                    'to land on a different relay.<br>';
+            } else if (r.verdict === 'suspicious' || r.badExitFlagged) {
+                html += '<b style="color:#d29922">⚠️ One probe looked modified (or the exit is flagged).</b> Could be a ' +
+                    'flaky endpoint — retest, or <a style="color:var(--accent);cursor:pointer" onclick="newTorIdentity()">rotate identity</a> ' +
+                    'to be safe.<br>';
+            } else {
+                html += '<b style="color:var(--success)">✅ No tampering detected</b> — exit relay is serving content unmodified. ' +
+                    'Passive observation can\'t be ruled out by any test; HTTPS keeps your content encrypted to the site regardless.<br>';
+            }
+            box.innerHTML = html;
+            box.style.display = 'block';
+            status.textContent = r.verdict === 'tampered' ? 'Tampering found' : r.verdict === 'suspicious' ? 'Worth a retest' : 'Clean';
         }
 
         // Reflect real Tor state when the settings page opens

@@ -4,6 +4,7 @@ from .emailer import EmailRequest, send_email
 from .tor_control import (
     start_tor, stop_tor, tor_status, new_identity,
     bridge_status, load_bridge_config, save_bridge_config,
+    circuit_hops,
 )
 import uvicorn
 
@@ -63,6 +64,12 @@ def tor_stop():
 def tor_newnym():
     ok = new_identity()
     return {"ok": ok}
+
+
+@app.get("/tor/circuit")
+def tor_circuit():
+    """Live circuit hops (guard/middle/exit fingerprints) from the control port."""
+    return circuit_hops()
 
 
 class BridgeConfig(BaseModel):

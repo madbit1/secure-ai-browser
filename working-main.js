@@ -1981,6 +1981,107 @@ async function getTorStatus() {
   return { proxyActive: torEnabled, backend };
 }
 
+// --- Snoop check: circuit transparency + exit-tampering probe -------------
+// Two checks, both client-verifiable:
+//  1) Circuit hops from the control port, enriched with Onionoo data —
+//     nickname, country, flags, and Tor Project's bad_exit marker.
+//  2) Plaintext integrity: fixed-marker HTTP pages fetched THROUGH Tor
+//     and DIRECT. An exit injecting ads/scripts/credential forms cannot
+//     hide — the bytes differ. HTTPS can't be tampered silently (cert
+//     validation fails closed), so plaintext is where snooping shows.
+// Honest limit: passive logging by a relay is undetectable from the
+// client — that's what the 3-hop split-knowledge design is for.
+const SNOOP_PROBES = [
+  { url: 'http://example.com/', marker: 'Example Domain' },
+  { url: 'http://neverssl.com/', marker: 'NeverSSL' },
+  { url: 'http://detectportal.firefox.com/success.txt', marker: 'success' }
+];
+
+async function directFetch(url) {
+  // Main-process fetch bypasses the session proxy → a true direct hit.
+  const res = await axios.get(url, {
+    proxy: false, timeout: 12000, responseType: 'text',
+    headers: { 'User-Agent': 'SAB-SnoopCheck/1.0' },
+    validateStatus: () => true
+  });
+  return String(res.data || '');
+}
+
+async function torRelayDetails(fp) {
+  try {
+    const res = await session.defaultSession.fetch(
+      `https://onionoo.torproject.org/details?lookup=${encodeURIComponent(fp)}`);
+    const j = await res.json();
+    const r = j && j.relays && j.relays[0];
+    if (!r) return { fingerprint: fp };
+    return {
+      fingerprint: fp,
+      nickname: r.nickname || '',
+      country: (r.country || '').toUpperCase(),
+      flags: r.flags || [],
+      badExit: !!r.bad_exit,
+      running: r.running !== false,
+      bandwidth: r.advertised_bandwidth || 0,
+      firstSeen: r.first_seen || ''
+    };
+  } catch (e) {
+    return { fingerprint: fp, error: 'onionoo lookup failed' };
+  }
+}
+
+ipcMain.handle('tor:snoopCheck', async () => {
+  const verify = await verifyTor();
+  const out = { torActive: verify.isTor, exitIp: verify.ip || null, hops: [], probes: [], tampered: false };
+  // Circuit hops + Onionoo detail (only meaningful while Tor is up)
+  if (verify.isTor) {
+    const circ = await backendCall('get', '/tor/circuit', 8000);
+    if (circ && circ.ok && circ.circuits && circ.circuits.length) {
+      const hops = circ.circuits[0];
+      out.hops = await Promise.all(hops.map(h =>
+        torRelayDetails(h.fingerprint).then(d => ({ ...d, position: h.position, controlNickname: h.nickname }))));
+      out.circuitCount = circ.circuits.length;
+    }
+  }
+  // Plaintext tampering probes — Tor vs. direct byte comparison
+  for (const p of SNOOP_PROBES) {
+    try {
+      const torRes = await session.defaultSession.fetch(p.url);
+      const torBody = await torRes.text();
+      let directBody = '';
+      try { directBody = await directFetch(p.url); } catch (e) { directBody = null; }
+      const markerMissing = !torBody.includes(p.marker);
+      let status = 'clean', detail = 'marker present';
+      if (torRes.status >= 400) {
+        // An error page isn't proof of tampering — the site/exit may just
+        // refuse the request. Report it, don't accuse.
+        status = 'error'; detail = `HTTP ${torRes.status} through exit`;
+      } else if (markerMissing) {
+        status = 'modified'; detail = `expected marker "${p.marker}" missing`;
+      } else if (directBody !== null && directBody.includes(p.marker)) {
+        const delta = Math.abs(torBody.length - directBody.length) / Math.max(1, directBody.length);
+        const torInjected = /<script|<iframe|coinhive|inject/i.test(torBody) &&
+          !/<script|<iframe|coinhive|inject/i.test(directBody);
+        if (torInjected || (delta > 0.25 && torBody.length > directBody.length)) {
+          status = 'modified';
+          detail = torInjected ? 'script/iframe injection detected'
+            : `response ${Math.round(delta * 100)}% larger than direct fetch`;
+        }
+      }
+      out.probes.push({ url: p.url, status, detail, torBytes: torBody.length });
+    } catch (e) {
+      out.probes.push({ url: p.url, status: 'error', detail: e.message });
+    }
+  }
+  // Verdict: one flaky endpoint is NOT evidence — a hostile exit modifies
+  // broadly. Tampered = 2+ modified probes, or 1 modified + a BadExit flag.
+  const modified = out.probes.filter(p => p.status === 'modified').length;
+  const badExit = out.hops.find(h => h.position === 'exit' && h.badExit);
+  out.badExitFlagged = !!badExit;
+  out.tampered = modified >= 2 || (modified >= 1 && out.badExitFlagged);
+  out.verdict = out.tampered ? 'tampered' : modified >= 1 ? 'suspicious' : 'clean';
+  return out;
+});
+
 ipcMain.handle('tor-enable', async () => {
   const result = await enableTor();
   broadcast('tor-status-changed', { enabled: torEnabled, ip: lastExitIp });

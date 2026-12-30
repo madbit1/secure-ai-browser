@@ -211,6 +211,68 @@ def _control_reply(sock: socket.socket) -> str:
     return buf.decode("utf-8", "replace")
 
 
+def _control_getinfo(key: str) -> str | None:
+    """One-shot GETINFO on the control port; returns the value or None."""
+    cookie_path = os.path.join(_here(), 'tor-data', 'control_auth_cookie')
+    try:
+        with open(cookie_path, 'rb') as f:
+            cookie_hex = f.read().hex()
+    except OSError:
+        return None
+    try:
+        with socket.create_connection((CONTROL_HOST, CONTROL_PORT), timeout=10) as sock:
+            sock.sendall(f'AUTHENTICATE {cookie_hex}\r\n'.encode())
+            if "250" not in _control_reply(sock):
+                return None
+            sock.sendall(f'GETINFO {key}\r\n'.encode())
+            # Multi-line replies arrive as "250-<key>=..." lines terminated
+            # by a lone "250 OK" — read until it appears.
+            buf = ""
+            while "250 OK" not in buf:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk.decode("utf-8", "replace")
+            sock.sendall(b"QUIT\r\n")
+            return buf
+    except OSError:
+        return None
+
+
+def circuit_hops() -> dict:
+    """Return the hops of current built circuits: [[{fp, nickname, pos}…], …].
+
+    `GETINFO circuit-status` lines look like:
+      123 BUILT $FP1~Nick1,$FP2~Nick2,$FP3~Nick3 BUILD_FLAGS=… PURPOSE=GENERAL
+    """
+    raw = _control_getinfo('circuit-status')
+    if not raw:
+        return {"ok": False, "error": "control port unreachable"}
+    circuits = []
+    for line in raw.splitlines():
+        line = line.strip()
+        # Strip the "250-" / "250 " protocol prefix; only BUILT circuits.
+        if " BUILT " not in line or "$" not in line:
+            continue
+        parts = line.split(" ")
+        # find the hop list token — it's the one starting with $
+        hops_token = next((p for p in parts if p.startswith("$")), None)
+        if not hops_token:
+            continue
+        hops = []
+        for i, hop in enumerate(hops_token.split(",")):
+            hop = hop.strip()
+            m = hop.lstrip("$").split("~")
+            fp = m[0].split("=")[0].strip()
+            nick = m[1].strip() if len(m) > 1 else ""
+            if fp:
+                hops.append({"fingerprint": fp, "nickname": nick,
+                             "position": ["guard", "middle", "exit"][i] if i < 3 else f"hop{i+1}"})
+        if hops:
+            circuits.append(hops)
+    return {"ok": True, "circuits": circuits}
+
+
 def new_identity() -> bool:
     """Ask tor for a fresh circuit (SIGNAL NEWNYM) via the control port."""
     cookie_path = os.path.join(_here(), 'tor-data', 'control_auth_cookie')

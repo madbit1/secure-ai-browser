@@ -20,6 +20,7 @@ const browserAPI = {
 
   // Tor
   torEnable: () => ipcRenderer.invoke('tor-enable'),
+  torSnoopCheck: () => ipcRenderer.invoke('tor:snoopCheck'),
   torBridgesGet: () => ipcRenderer.invoke('tor:bridgesGet'),
   torBridgesSet: (cfg) => ipcRenderer.invoke('tor:bridgesSet', cfg),
   torDisable: () => ipcRenderer.invoke('tor-disable'),
