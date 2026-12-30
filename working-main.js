@@ -86,18 +86,19 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 
 // Keyboard shortcuts + context menu for a given webContents (tab views and
 // the chrome window itself). Both are gated by the persisted settings.
-// Detached devtools renders inside a BrowserWindow WE own (setDevTools-
-// WebContents) — Chromium's own devtools window isn't reachable via
-// BrowserWindow APIs at all (fromWebContents maps it back to mainWindow).
-// parent: mainWindow makes it an owned window: stays above the browser and
-// minimizes with it, without the clipping setParentWindow causes.
+// DevTools renders inside a BrowserWindow WE own (setDevToolsWebContents) —
+// Chromium's own devtools window isn't reachable via BrowserWindow APIs at
+// all (fromWebContents maps it back to mainWindow). The host is an owned
+// window (stays above the browser, minimizes with it) docked INSIDE the
+// window over the right of the page area: the page view shrinks left to
+// make room, and the toolbar/tabs are never covered.
 let dtHost = null;
 let dtAttached = null; // webContents currently using the host
-const dtSnapped = new Map(); // dtHost -> browser bounds before shrink
+const DT_DOCK_W = 480;
 function getDtHost() {
   if (dtHost && !dtHost.isDestroyed()) return dtHost;
   dtHost = new BrowserWindow({
-    width: 480, height: 800, show: false, autoHideMenuBar: true,
+    width: DT_DOCK_W, height: 800, show: false, autoHideMenuBar: true,
     parent: mainWindow,
     title: 'Developer Tools'
   });
@@ -108,61 +109,46 @@ function getDtHost() {
   });
   return dtHost;
 }
-function snapDevToolsWindow(win) {
-  const apply = () => {
-    if (win.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isMaximized()) {
-      // setBounds is a no-op while maximized — restore first, then retry
-      mainWindow.unmaximize();
-      setTimeout(apply, 250);
-      return;
-    }
-    const mb = mainWindow.getBounds();
-    const wa = screen.getDisplayMatching(mb).workArea;
-    const rightSpace = wa.x + wa.width - (mb.x + mb.width);
-    if (rightSpace >= 300) {
-      dtSnapped.set(win, null);
-      win.setBounds({ x: mb.x + mb.width, y: mb.y, width: rightSpace, height: mb.height });
-    } else {
-      // No room beside the browser — take ~40% of its width so it reads as
-      // docked. Thresholds are DIP, not physical pixels: on 150%-scaled
-      // displays a 1200px window is only ~800 DIP, so keep them small.
-      const dw = Math.min(Math.max(300, Math.floor(mb.width * 0.4)), mb.width - 420);
-      if (dw < 240) return; // browser genuinely too small to split — float instead
-      if (!dtSnapped.has(win)) dtSnapped.set(win, { ...mb });
-      mainWindow.setBounds({ x: mb.x, y: mb.y, width: mb.width - dw, height: mb.height });
-      win.setBounds({ x: mb.x + mb.width - dw, y: mb.y, width: dw, height: mb.height });
-    }
-    if (!win.isVisible()) win.showInactive();
-  };
-  apply();
-  // Re-assert while the window settles so it always OPENS snapped.
-  [250, 600].forEach(ms => setTimeout(apply, ms));
+function dtDocked() {
+  return !!(dtHost && !dtHost.isDestroyed() && dtHost.isVisible() &&
+            dtAttached && !dtAttached.isDestroyed());
 }
-function resnapDevToolsWindows() {
-  if (!dtSnapped.size || !mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized()) return;
-  const mb = mainWindow.getBounds();
-  const wa = screen.getDisplayMatching(mb).workArea;
-  for (const win of dtSnapped.keys()) {
-    if (win.isDestroyed()) continue;
-    win.setBounds({ x: mb.x + mb.width, y: mb.y, width: Math.max(320, wa.x + wa.width - mb.x - mb.width), height: mb.height });
-  }
+function dtDockWidth() {
+  const w = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getContentBounds().width : 0;
+  return Math.min(DT_DOCK_W, Math.max(260, Math.floor(w * 0.45)), Math.floor(w * 0.6));
+}
+// Position the host over the right of the page area (below the chrome) and
+// shrink the active view to fit beside it — a dock, not a floating window.
+// Content bounds stay valid while maximized, so this works fullscreen too.
+function dockDevTools() {
+  if (!dtHost || dtHost.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
+  const cb = mainWindow.getContentBounds();
+  const top = chromeHeightPx + chromeSheetHeight;
+  const dw = dtDockWidth();
+  dtHost.setBounds({
+    x: cb.x + cb.width - dw,
+    y: cb.y + top,
+    width: dw,
+    height: Math.max(0, cb.height - top)
+  });
+  if (!dtHost.isVisible()) dtHost.showInactive();
+  layoutActiveView();
 }
 
 function attachInputHandlers(wc) {
-  // Detached devtools render into dtHost — snapped to the browser's right.
+  // All devtools render into dtHost and dock inside the page area.
   const host = getDtHost();
   wc.setDevToolsWebContents(host.webContents);
   wc.on('devtools-opened', () => {
+    if (dtAttached && dtAttached !== wc && !dtAttached.isDestroyed()) dtAttached.closeDevTools();
     dtAttached = wc;
-    snapDevToolsWindow(host);
+    dockDevTools();
+    setTimeout(dockDevTools, 250); // re-assert once Chromium settles
   });
   wc.on('devtools-closed', () => {
-    const restore = dtSnapped.get(host);
-    dtSnapped.delete(host);
-    if (restore && mainWindow && !mainWindow.isDestroyed()) mainWindow.setBounds(restore);
+    if (dtAttached === wc) dtAttached = null;
     if (dtHost && !dtHost.isDestroyed()) dtHost.hide();
-    dtAttached = null;
+    layoutActiveView(); // restore the view to full width
   });
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
@@ -171,11 +157,9 @@ function attachInputHandlers(wc) {
 
     if (appSettings.devMode &&
         (key === 'f12' || (ctrl && input.shift && ['i', 'j'].includes(key)))) {
-      // Page devtools docks INSIDE the view's bounds ('right') so it only
-      // borrows page space — toolbar/tabs are untouched. Chrome devtools
-      // must stay detached (docking it would split the whole window).
-      const isChrome = wc === mainWindow.webContents;
-      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: isChrome ? 'detach' : 'right' });
+      // Detached mode routes through dtHost (setDevToolsWebContents), which
+      // docks inside the page area — same for pages and for chrome.
+      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' });
       e.preventDefault();
       return;
     }
@@ -537,32 +521,19 @@ function createWindow() {
     }
   ]));
 
-  // If chrome devtools ever gets opened docked (e.g. View → Toggle Developer
-  // Tools remembers a docked mode) it splits the whole window and covers the
-  // toolbar — force it into a detached window instead.
-  let chromeDtGuard = false;
-  mainWindow.webContents.on('devtools-opened', () => {
-    if (chromeDtGuard) { chromeDtGuard = false; return; }
-    chromeDtGuard = true;
-    mainWindow.webContents.closeDevTools();
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
-  });
   
   // Force cache clearing
   mainWindow.webContents.once('did-finish-load', () => {
     mainWindow.webContents.session.clearCache();
   });
   
-  // Handle window resize
+  // Handle window resize/move — the docked devtools host tracks the window
   mainWindow.on('resize', () => {
     if (!chromeOverlay) layoutActiveView();
-    resnapDevToolsWindows();
+    if (dtDocked()) dockDevTools();
   });
-  mainWindow.on('move', resnapDevToolsWindows);
-  // Keep snapped devtools above the browser whenever the browser is focused
-  mainWindow.on('focus', () => {
-    for (const w of dtSnapped.keys()) if (!w.isDestroyed()) w.moveTop();
-  });
+  mainWindow.on('move', () => { if (dtDocked()) dockDevTools(); });
+  mainWindow.on('focus', () => { if (dtDocked()) dtHost.moveTop(); });
   
   // Create first tab after window loads — restore the previous session
   mainWindow.webContents.once('did-finish-load', () => {
@@ -583,10 +554,11 @@ function layoutActiveView() {
   if (activeTabIndex >= 0 && tabs[activeTabIndex] && mainWindow) {
     const bounds = mainWindow.getContentBounds();
     const y = chromeHeightPx + chromeSheetHeight;
+    const dockedW = dtDocked() ? dtDockWidth() : 0; // devtools host takes the right slice
     tabs[activeTabIndex].view.setBounds({
       x: 0,
       y,
-      width: bounds.width,
+      width: Math.max(0, bounds.width - dockedW),
       height: Math.max(0, bounds.height - y)
     });
   }
