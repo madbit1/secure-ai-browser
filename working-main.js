@@ -94,7 +94,11 @@ function attachInputHandlers(wc) {
 
     if (appSettings.devMode &&
         (key === 'f12' || (ctrl && input.shift && ['i', 'j'].includes(key)))) {
-      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' });
+      // Page devtools docks INSIDE the view's bounds ('right') so it only
+      // borrows page space — toolbar/tabs are untouched. Chrome devtools
+      // must stay detached (docking it would split the whole window).
+      const isChrome = wc === mainWindow.webContents;
+      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: isChrome ? 'detach' : 'right' });
       e.preventDefault();
       return;
     }
@@ -427,6 +431,17 @@ function createWindow() {
 
   mainWindow.loadFile('working.html');
   attachInputHandlers(mainWindow.webContents);
+
+  // If chrome devtools ever gets opened docked (e.g. View → Toggle Developer
+  // Tools remembers a docked mode) it splits the whole window and covers the
+  // toolbar — force it into a detached window instead.
+  let chromeDtGuard = false;
+  mainWindow.webContents.on('devtools-opened', () => {
+    if (chromeDtGuard) { chromeDtGuard = false; return; }
+    chromeDtGuard = true;
+    mainWindow.webContents.closeDevTools();
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+  });
   
   // Force cache clearing
   mainWindow.webContents.once('did-finish-load', () => {
