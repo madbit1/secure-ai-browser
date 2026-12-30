@@ -747,7 +747,7 @@
                             <div class="setting-label">Recovery Email</div>
                             <div class="setting-description">Email for password recovery</div>
                         </div>
-                        <input type="email" placeholder="your@email.com" id="recoveryEmail">
+                        <input type="email" placeholder="your@email.com" id="recoveryEmail" onchange="saveRecoveryEmail()">
                     </div>
                     <div class="setting-item">
                         <div>
@@ -1730,6 +1730,19 @@
             }
         }
         refreshEmailCodeStatus();
+
+        // Recovery email: persisted in the vault — load it on open, save on change
+        async function saveRecoveryEmail() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultSetEmail) return;
+            await api.vaultSetEmail(document.getElementById('recoveryEmail').value);
+            showNotification('Recovery email saved', 'success');
+        }
+        if (window.browserAPI && window.browserAPI.vaultGetEmail) {
+            window.browserAPI.vaultGetEmail().then(r => {
+                if (r && r.ok && r.email) document.getElementById('recoveryEmail').value = r.email;
+            });
+        }
 
         // Shared post-unlock UI — same for master password and recovery key
         async function onVaultUnlocked() {

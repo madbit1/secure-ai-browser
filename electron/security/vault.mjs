@@ -283,6 +283,17 @@ export function createVaultApi({ dataDir }) {
       return { ok: true, configured: !!getKv('emailCodeWrap') };
     },
 
+    getUserEmail: async () => {
+      await init();
+      return { ok: true, email: getKv('userEmail') || '' };
+    },
+
+    setUserEmail: async ({ email }) => {
+      await init();
+      await setKv('userEmail', String(email || '').trim());
+      return { ok: true };
+    },
+
     getRecoveryInfo: async () => {
       await init();
       const email = getKv('userEmail');

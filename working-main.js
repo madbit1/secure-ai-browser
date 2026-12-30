@@ -1902,6 +1902,8 @@ ipcMain.handle('vault:requestPasswordReset', async () => (await getVault()).requ
 ipcMain.handle('vault:resetWithSecret', async (_e, { secretKey, newMasterPassword }) =>
   (await getVault()).resetWithSecret({ secretKey, newMasterPassword }));
 ipcMain.handle('vault:getRecoveryInfo', async () => (await getVault()).getRecoveryInfo());
+ipcMain.handle('vault:getUserEmail', async () => (await getVault()).getUserEmail());
+ipcMain.handle('vault:setUserEmail', async (_e, { email }) => (await getVault()).setUserEmail({ email }));
 ipcMain.handle('vault:generateEmailCode', async () => (await getVault()).generateEmailCode());
 ipcMain.handle('vault:revokeEmailCode', async () => (await getVault()).revokeEmailCode());
 ipcMain.handle('vault:emailCodeStatus', async () => (await getVault()).emailCodeStatus());

@@ -114,6 +114,8 @@ const browserAPI = {
   vaultGenerateEmailCode: () => ipcRenderer.invoke('vault:generateEmailCode'),
   vaultRevokeEmailCode: () => ipcRenderer.invoke('vault:revokeEmailCode'),
   vaultEmailCodeStatus: () => ipcRenderer.invoke('vault:emailCodeStatus'),
+  vaultGetEmail: () => ipcRenderer.invoke('vault:getUserEmail'),
+  vaultSetEmail: (email) => ipcRenderer.invoke('vault:setUserEmail', { email }),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
   zoomReset: () => ipcRenderer.invoke('zoom:reset'),
   onZoomLevel: (cb) => ipcRenderer.on('zoom-level', (_e, d) => cb(d)),
