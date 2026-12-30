@@ -58,7 +58,15 @@ const navApproved = new Set();       // URLs already cleared by the threat gate
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
 const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
-let appSettings = { devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true, vaultAutoLockMin: 10, threatWarnings: true, homepage: 'secure://home' };
+let appSettings = {
+  devMode: false, shortcuts: true, contextMenu: true, httpsOnly: true,
+  vaultAutoLockMin: 10, threatWarnings: true, homepage: 'secure://home',
+  // Privacy toggles from Settings → Privacy Protection / Advanced Security.
+  // These are real enforcement switches — values here are read by
+  // hardenSession (webRequest), the window-open handler and the fp preload.
+  blockPopups: true, blockTrackers: true, antiFingerprint: true,
+  blockCookies: true, dnsOverHttps: true, autoFill: true
+};
 
 function loadAppSettings() {
   try {
@@ -73,6 +81,10 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
+// Settings/tools pages run in a separate BrowserView — they can't reach the
+// chrome's DOM, so the active tab's URL has to come from here.
+ipcMain.handle('app:active-url', () =>
+  (activeTabIndex >= 0 && tabs[activeTabIndex]) ? tabs[activeTabIndex].url : '');
 ipcMain.handle('app:get-settings', () => appSettings);
 ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   if (!(key in appSettings)) return appSettings;
@@ -90,8 +102,27 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   if (key === 'vaultAutoLockMin') {
     (await getVault()).setAutoLockMinutes(appSettings.vaultAutoLockMin);
   }
+  if (key === 'dnsOverHttps') applyHostResolver();
   return appSettings;
 });
+
+// DNS-over-HTTPS: 'automatic' prefers DoH but falls back to the system
+// resolver, so it can't strand the user DNS-less on networks that block it.
+function applyHostResolver() {
+  try {
+    if (appSettings.dnsOverHttps) {
+      app.configureHostResolver({
+        secureDnsMode: 'automatic',
+        secureDnsServers: [
+          'https://cloudflare-dns.com/dns-query',
+          'https://dns.google/dns-query'
+        ]
+      });
+    } else {
+      app.configureHostResolver({ secureDnsMode: 'off' });
+    }
+  } catch (e) { /* resolver config best-effort */ }
+}
 
 // Keyboard shortcuts + context menu for a given webContents (tab views and
 // the chrome window itself). Both are gated by the persisted settings.
@@ -486,7 +517,10 @@ function compatHas(hostname) {
 
 // The privacy preload asks synchronously at document-start whether this
 // navigation's host is in compat mode — no async race with page scripts.
-ipcMain.on('fp-shield:check', (e, hostname) => { e.returnValue = compatHas(hostname); });
+// "Skip" also covers the global antiFingerprint toggle being off.
+ipcMain.on('fp-shield:check', (e, hostname) => {
+  e.returnValue = !appSettings.antiFingerprint || compatHas(hostname);
+});
 
 ipcMain.handle('compat:list', () => [...compatHosts]);
 ipcMain.handle('compat:has', (_e, host) => compatHas(host));
@@ -513,7 +547,13 @@ try { ({ autoUpdater } = require('electron-updater')); } catch (e) { /* dev with
 
 function updateSend(kind, info) {
   updateState = kind;
-  if (mainWindow) mainWindow.webContents.send('update-event', { kind, info });
+  const msg = { kind, info };
+  // The settings page lives in a tab BrowserView — sending only to the
+  // chrome window left "Check Now" permanently silent there.
+  try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-event', msg); } catch (e) {}
+  for (const t of tabs) {
+    try { if (!t.view.webContents.isDestroyed()) t.view.webContents.send('update-event', msg); } catch (e) {}
+  }
 }
 
 function setupAutoUpdate() {
@@ -533,8 +573,17 @@ function setupAutoUpdate() {
 
 ipcMain.handle('update:check', async () => {
   if (!autoUpdater || !app.isPackaged) return { ok: false, error: 'Update checks only work in the installed build' };
-  try { await autoUpdater.checkForUpdates(); return { ok: true }; }
-  catch (e) { return { ok: false, error: String(e.message || e) }; }
+  try {
+    const r = await autoUpdater.checkForUpdates();
+    const latest = r && r.updateInfo && r.updateInfo.version;
+    const current = app.getVersion();
+    return {
+      ok: true,
+      latest,
+      current,
+      updateAvailable: !!(latest && latest !== current)
+    };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
 });
 ipcMain.handle('update:restart', () => {
   if (autoUpdater) autoUpdater.quitAndInstall();
@@ -786,7 +835,19 @@ function createTab(url = '', container = 'default') {
   // Handle new window requests (open in new tab instead). Scheme-checked —
   // a page must not be able to window.open a file:/javascript:/data: URL
   // into a full browser tab.
-  view.webContents.setWindowOpenHandler(({ url }) => {
+  view.webContents.setWindowOpenHandler(({ url, disposition }) => {
+    // Pop-up blocking: window.open-style new windows are denied outright
+    // (real popups); foreground/background-tab dispositions are genuine
+    // link navigations and still open as tabs.
+    if (appSettings.blockPopups && disposition === 'new-window') {
+      if (mainWindow) {
+        mainWindow.webContents.send('sec-event', {
+          kind: 'info', type: 'info',
+          message: `🚫 Pop-up blocked${/^https?:/i.test(url) ? ' — ' + url.slice(0, 80) : ''}`
+        });
+      }
+      return { action: 'deny' };
+    }
     if (/^https?:/i.test(url)) createTab(url);
     return { action: 'deny' }; // Deny the new window, we created a tab instead
   });
@@ -2913,6 +2974,21 @@ function hardenSession(ses) {
     'geetest.com', 'geetest.org', 'datadome.co', 'challenges.cloudflare.com'
   ];
 
+  // Third-party test for cookie blocking: compare the registrable part of
+  // the initiating site with the request host (last-two-labels estimate —
+  // good enough for a switch, not for public-suffix precision).
+  const regDomain = h => {
+    const labels = String(h || '').split('.').filter(Boolean);
+    return labels.length >= 2 ? labels.slice(-2).join('.') : labels.join('.');
+  };
+  const isThirdParty = details => {
+    if (!details.initiator) return false; // main-frame navs are first-party
+    try {
+      return regDomain(new URL(details.initiator).hostname) !==
+             regDomain(new URL(details.url).hostname);
+    } catch (e) { return false; }
+  };
+
   const chromeMajor = process.versions.chrome.split('.')[0];
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
@@ -2920,6 +2996,10 @@ function hardenSession(ses) {
     headers['Sec-CH-UA-Mobile'] = '?0';
     headers['Sec-CH-UA-Platform'] = '"Windows"';
     headers['Accept-Language'] = 'en-US,en;q=0.9';
+    // Block Third-Party Cookies: don't send stored cookies cross-site.
+    if (appSettings.blockCookies && isThirdParty(details)) {
+      delete headers['cookie']; delete headers['Cookie'];
+    }
     callback({ requestHeaders: headers });
   });
 
@@ -2967,18 +3047,24 @@ function hardenSession(ses) {
     }
 
     // Suffix-walk lookup: O(labels) per request — matters at 200k+ domains.
-    callback({ cancel: blocklistHas(hostname) });
+    // "Block Trackers" settings toggle gates the whole list.
+    callback({ cancel: appSettings.blockTrackers && blocklistHas(hostname) });
   });
   
   // Set strict privacy headers
   ses.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
     const responseHeaders = details.responseHeaders || {};
-    
+
     // Remove tracking headers
     delete responseHeaders['x-fb-debug'];
     delete responseHeaders['x-google-debug'];
     delete responseHeaders['x-analytics-debug'];
-    
+
+    // Block Third-Party Cookies: don't let cross-site responses store them.
+    if (appSettings.blockCookies && isThirdParty(details)) {
+      delete responseHeaders['set-cookie']; delete responseHeaders['Set-Cookie'];
+    }
+
     callback({ responseHeaders });
   });
   
@@ -3044,6 +3130,7 @@ app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
   loadAppSettings();
+  applyHostResolver();
   loadExtensions();
   loadChromeExtStore();
   await loadChromeExtensionsInto(session.defaultSession);

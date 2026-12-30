@@ -103,6 +103,7 @@ const browserAPI = {
   voteGet: (domain) => ipcRenderer.invoke('vote:get', domain),
   voteCast: (domain, vote) => ipcRenderer.invoke('vote:cast', { domain, vote }),
   appGetSettings: () => ipcRenderer.invoke('app:get-settings'),
+  appActiveUrl: () => ipcRenderer.invoke('app:active-url'),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
   onFocusUrl: (callback) => ipcRenderer.on('focus-url', () => callback()),
   onSecEvent: (callback) => ipcRenderer.on('sec-event', (e, ev) => callback(ev)),

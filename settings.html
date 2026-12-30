@@ -425,7 +425,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">DNS over HTTPS</div>
-                            <div class="setting-description">Encrypt DNS queries for privacy</div>
+                            <div class="setting-description">Encrypt DNS queries via Cloudflare/Google — falls back to system DNS on networks that block it</div>
                         </div>
                         <div class="toggle active" onclick="toggleSetting(this, 'dnsOverHttps')"></div>
                     </div>
@@ -828,9 +828,8 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Sync Bookmarks</div>
-                            <div class="setting-description">Synchronize across devices</div>
+                            <div class="setting-description">No sync service in this build — use Export above, and Favorites → Import on the other device.</div>
                         </div>
-                        <div class="toggle" onclick="toggleSetting(this, 'syncBookmarks')"></div>
                     </div>
                     <div class="setting-item" style="flex-direction: column; align-items: stretch;">
                         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1304,27 +1303,47 @@
             showNotification('Favorite deleted', 'info');
         }
         
+        // Boolean settings persisted in appSettings (main process) and
+        // enforced there / in the page preload.
+        const APP_BOOL_SETTINGS = ['httpsOnly', 'blockPopups', 'blockTrackers',
+            'antiFingerprint', 'blockCookies', 'dnsOverHttps', 'autoFill'];
+        // These take effect at navigation/preload time — already-open pages
+        // keep their previous behavior until reloaded.
+        const RELOAD_SETTINGS = ['antiFingerprint', 'autoFill'];
+
         function toggleSetting(toggle, setting) {
             toggle.classList.toggle('active');
             const isActive = toggle.classList.contains('active');
-            
-            // Apply the setting immediately
-            switch(setting) {
-                case 'favoritesBar': {
-                    // Chrome lives in another document: signal via shared
-                    // localStorage — working.html watches 'browser-settings'.
-                    let s = {};
-                    try { s = JSON.parse(localStorage.getItem('browser-settings') || '{}'); } catch (e) {}
-                    s.favoritesBarVisible = isActive;
-                    localStorage.setItem('browser-settings', JSON.stringify(s));
-                    break;
-                }
-                case 'httpsOnly':
-                    window.browserAPI?.appSetSetting?.('httpsOnly', isActive);
-                    break;
-                default:
-                    console.log(`Toggle ${setting}:`, isActive);
+
+            if (setting === 'favoritesBar') {
+                // Chrome lives in another document: signal via shared
+                // localStorage — working.html watches 'browser-settings'.
+                let s = {};
+                try { s = JSON.parse(localStorage.getItem('browser-settings') || '{}'); } catch (e) {}
+                s.favoritesBarVisible = isActive;
+                localStorage.setItem('browser-settings', JSON.stringify(s));
+                return;
             }
+            if (APP_BOOL_SETTINGS.includes(setting)) {
+                window.browserAPI?.appSetSetting?.(setting, isActive);
+                if (RELOAD_SETTINGS.includes(setting)) {
+                    showNotification('Applies to new tabs and page reloads', 'info');
+                }
+                return;
+            }
+            console.log(`Toggle ${setting}:`, isActive);
+        }
+
+        // Restore real persisted states — toggles render static 'active' in
+        // markup; correct them from appSettings on load.
+        if (window.browserAPI && window.browserAPI.appGetSettings) {
+            window.browserAPI.appGetSettings().then(s => {
+                if (!s) return;
+                document.querySelectorAll('.toggle[onclick]').forEach(t => {
+                    const m = /toggleSetting\(this,\s*'(\w+)'\)/.exec(t.getAttribute('onclick') || '');
+                    if (m && m[1] in s) t.classList.toggle('active', !!s[m[1]]);
+                });
+            });
         }
 
         function filterHelp() {
@@ -1943,7 +1962,12 @@
         }
 
         function showVaultManager() {
-            showNotification('Advanced vault management coming soon!', 'info');
+            const grp = document.getElementById('passwordListGroup');
+            if (!vaultUnlocked || !grp || grp.style.display === 'none') {
+                showNotification('Unlock the vault to manage passwords', 'info');
+                return;
+            }
+            grp.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
         // --- Card wallet ---
@@ -2681,10 +2705,18 @@
             if (!api || !api.updateCheck) { st.textContent = 'Updater unavailable'; return; }
             btn.disabled = true;
             btn.textContent = 'Checking…';
-            const r = await api.updateCheck();
+            let r;
+            try { r = await api.updateCheck(); }
+            catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
             btn.disabled = false;
             btn.textContent = 'Check Now';
-            st.textContent = r.ok ? ' — check sent; if a new release exists it downloads quietly and the ⬆ Update button appears.' : ` — ${r.error}`;
+            if (!r || !r.ok) {
+                st.textContent = ` — ${(r && r.error) || 'check failed'}`;
+            } else if (r.updateAvailable) {
+                st.textContent = ` — update ${r.latest} found (you're on ${r.current}) — downloading in the background; press ⬆ Update in the toolbar when it appears.`;
+            } else {
+                st.textContent = ` — up to date (${r.current || 'current version'}).`;
+            }
         }
         if (window.browserAPI && window.browserAPI.onUpdateEvent) {
             window.browserAPI.onUpdateEvent(ev => {
@@ -2864,18 +2896,17 @@
 
         async function runAIScan() {
             try {
-                // Get current URL from main window (settings page context doesn't have direct access)
-                let currentUrl = 'https://google.com'; // Default
+                // Settings runs in its own BrowserView — the active tab's URL
+                // has to come from the main process, not window.parent.
+                let currentUrl = '';
                 try {
-                    if (window.parent && window.parent.document) {
-                        const urlInput = window.parent.document.getElementById('urlInput');
-                        if (urlInput && urlInput.value) {
-                            currentUrl = urlInput.value;
-                        }
+                    if (window.browserAPI && window.browserAPI.appActiveUrl) {
+                        currentUrl = (await window.browserAPI.appActiveUrl()) || '';
                     }
-                } catch (e) {
-                    // Fallback if we can't access parent
-                    currentUrl = 'https://google.com';
+                } catch (e) { /* fall through */ }
+                if (!currentUrl || /^secure:|^file:|^about:/i.test(currentUrl)) {
+                    showTestResults('AI Security Scan', 'No web page is active — open a site tab first, then run the scan.');
+                    return;
                 }
                 
                 showTestResults('AI Security Scan', `Scanning ${currentUrl}...`);

@@ -426,11 +426,22 @@ function initAutofill() {
   }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initAutofill);
-} else {
-  initAutofill();
-}
+// Auto-fill obeys Settings → Auto-Fill Passwords — ask main once; default
+// to on if the ask fails.
+ipcRenderer.invoke('app:get-settings').then(s => {
+  if (s && s.autoFill === false) return;
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAutofill);
+  } else {
+    initAutofill();
+  }
+}).catch(() => {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAutofill);
+  } else {
+    initAutofill();
+  }
+});
 
 // DevTools-splitter drag relay: while the main process says a dock drag is
 // active, pointer movement over this page reports it — the 8px strip alone
