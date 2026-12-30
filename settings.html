@@ -713,6 +713,16 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Email recovery code <span id="emailCodeBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
+                            <div class="setting-description">A second, revocable unlock code meant to be emailed to yourself. Same strength as the recovery key — but you can rotate or revoke it anytime. Paste it into "Unlock with key" to use it.</div>
+                        </div>
+                        <div>
+                            <button class="btn" onclick="generateEmailCode()" id="emailCodeBtn">Generate</button>
+                            <button class="btn" onclick="revokeEmailCode()" id="emailCodeRevokeBtn" style="margin-left: 5px;">Revoke</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Quick Add Password</div>
                             <div class="setting-description">Add a new password entry</div>
                         </div>
@@ -1681,6 +1691,45 @@
                 if (sel && s && s.passwordManager) sel.value = s.passwordManager;
             });
         }
+
+        // Email recovery code — a revocable second unlock secret, meant to
+        // be mailed to yourself. Requires an unlocked vault to generate.
+        async function refreshEmailCodeStatus() {
+            const api = window.browserAPI;
+            const badge = document.getElementById('emailCodeBadge');
+            const revokeBtn = document.getElementById('emailCodeRevokeBtn');
+            if (!api || !api.vaultEmailCodeStatus || !badge) return;
+            const s = await api.vaultEmailCodeStatus();
+            badge.textContent = s && s.configured ? '· active' : '· not set';
+            if (revokeBtn) revokeBtn.style.display = s && s.configured ? '' : 'none';
+        }
+
+        async function generateEmailCode() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultGenerateEmailCode) { uiAlert('Vault unavailable'); return; }
+            if (!vaultUnlocked) { uiAlert('Unlock the vault first — the code wraps your vault key'); return; }
+            const result = await api.vaultGenerateEmailCode();
+            if (result && result.ok && result.emailCode) {
+                uiAlert('EMAIL RECOVERY CODE — shown once, never stored.\nEmail it to yourself; anyone who has this code AND your vault file can unlock it. Revoke it here anytime.\n\n' + result.emailCode);
+                refreshEmailCodeStatus();
+            } else {
+                uiAlert((result && result.error) || 'Failed to generate email code');
+            }
+        }
+
+        async function revokeEmailCode() {
+            const api = window.browserAPI;
+            if (!api || !api.vaultRevokeEmailCode) { uiAlert('Vault unavailable'); return; }
+            if (!(await uiConfirm('Revoke the emailed recovery code? Any copy of it stops working immediately.'))) return;
+            const result = await api.vaultRevokeEmailCode();
+            if (result && result.ok) {
+                showNotification('Email recovery code revoked', 'success');
+                refreshEmailCodeStatus();
+            } else {
+                uiAlert((result && result.error) || 'Failed to revoke');
+            }
+        }
+        refreshEmailCodeStatus();
 
         // Shared post-unlock UI — same for master password and recovery key
         async function onVaultUnlocked() {
