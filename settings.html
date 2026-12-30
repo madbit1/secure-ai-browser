@@ -774,8 +774,15 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Recovery Email</div>
+                            <div class="setting-description"><b>Step 1</b> — enter your email BEFORE creating the vault so recovery requests know where to reach you.</div>
+                        </div>
+                        <input type="email" placeholder="your@email.com" id="recoveryEmail" onchange="saveRecoveryEmail()">
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Master Password</div>
-                            <div class="setting-description">Unlock vault or change master password</div>
+                            <div class="setting-description"><b>Step 2</b> — create the vault (10+ characters, first entry creates it) or unlock it. The recovery key is shown once at creation — save it immediately.</div>
                         </div>
                         <div>
                             <input type="password" placeholder="Master password" id="masterPasswordInput" style="margin-right: 10px;">
@@ -805,7 +812,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Email recovery code <span id="emailCodeBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
-                            <div class="setting-description">A second, revocable unlock code — click Generate and it is shown ONCE; email it to yourself or store it somewhere safe. Same strength as the recovery key, but you can rotate or revoke it anytime. Paste it into "Unlock with key" to use it.</div>
+                            <div class="setting-description"><b>Step 3</b> — click Generate and the code is shown ONCE; email it to yourself or store it somewhere safe. Same strength as the recovery key, but you can rotate or revoke it anytime. Paste it into "Unlock with key" to use it.</div>
                         </div>
                         <div>
                             <button class="btn" onclick="generateEmailCode()" id="emailCodeBtn">Generate</button>
@@ -815,7 +822,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Two-factor unlock <span id="twoFactorBadge" style="color:var(--text-dim);font-size:11px;"></span></div>
-                            <div class="setting-description">Opening the vault needs the master password plus ONE second credential — recovery key OR email recovery code. Resetting a forgotten master password needs BOTH. Enabling requires an email recovery code to be generated first.</div>
+                            <div class="setting-description"><b>Step 4</b> — enable only after saving your recovery key AND generating an email recovery code. Opening then needs the password plus ONE second credential; resetting a forgotten password needs BOTH.</div>
                         </div>
                         <div>
                             <button class="btn" id="twoFactorBtn" onclick="toggleTwoFactor()">Enable</button>
@@ -829,15 +836,6 @@
                         <div>
                             <input type="url" placeholder="https://webhook.url/..." id="vaultWebhookInput" style="width:220px;margin-right:5px;" onchange="saveVaultWebhook()">
                             <button class="btn" onclick="testVaultWebhook()">Test</button>
-                        </div>
-                    </div>
-                    <div class="setting-item">
-                        <div>
-                            <div class="setting-label" style="color:var(--warning)">⚠️ Vault reset</div>
-                            <div class="setting-description"><b>Last resort — total wipe.</b> If you lost the master password AND the recovery key, no credential can open the vault (that is the encryption doing its job). This deletes the entire vault — every password, card, verifier and wrap — so you can initialize a fresh one. There is no undo.</div>
-                        </div>
-                        <div>
-                            <button class="btn" style="background:#6e1f2d;color:#fff;" onclick="resetVault()">Reset vault…</button>
                         </div>
                     </div>
                     <div class="setting-item">
@@ -863,13 +861,6 @@
                     </div>
                     <div class="setting-item">
                         <div>
-                            <div class="setting-label">Recovery Email</div>
-                            <div class="setting-description">Email for password recovery</div>
-                        </div>
-                        <input type="email" placeholder="your@email.com" id="recoveryEmail" onchange="saveRecoveryEmail()">
-                    </div>
-                    <div class="setting-item">
-                        <div>
                             <div class="setting-label">Vault Management</div>
                             <div class="setting-description">Import, export, and manage vault data. CSV is plain text — KeePassXC and other managers can import it; delete the file afterwards.</div>
                         </div>
@@ -878,6 +869,15 @@
                             <button class="btn" onclick="exportVaultCSV()" style="margin-left: 5px;" title="CSV for KeePassXC / other password managers">📥 CSV</button>
                             <button class="btn" onclick="importVault()" style="margin-left: 5px;">📤 Import</button>
                             <button class="btn" onclick="showVaultManager()" style="margin-left: 5px;">🗂️ Manage</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label" style="color:var(--warning)">⚠️ Vault reset</div>
+                            <div class="setting-description"><b>Last resort — total wipe.</b> If you lost the master password AND the recovery key, no credential can open the vault (that is the encryption doing its job). This deletes the entire vault — every password, card, verifier and wrap — so you can initialize a fresh one. There is no undo.</div>
+                        </div>
+                        <div>
+                            <button class="btn" style="background:#6e1f2d;color:#fff;" onclick="resetVault()">Reset vault…</button>
                         </div>
                     </div>
                 </div>
