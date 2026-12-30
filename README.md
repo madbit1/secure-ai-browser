@@ -1,6 +1,10 @@
 Secure AI Browser
 =================
 
+[Download the latest Windows release](https://github.com/madbit1/secure-ai-browser/releases/latest) · [Setup and troubleshooting](https://madbit1.github.io/secure-ai-browser.html)
+
+If an older version stalls during an update, expand **Assets** and run the installer ending in **.exe**. Version 0.2.7 fixes stalled downloads and adds a progress indicator.
+
 An Electron-based secure browser with:
 - Adaptive AI protection (backend FastAPI)
 - Tor proxy toggle
