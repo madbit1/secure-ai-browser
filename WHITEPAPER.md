@@ -56,6 +56,8 @@ The gate runs in microseconds for the blocklist and milliseconds for heuristics;
 - **Bridges**: obfs4 / WebTunnel / Snowflake via the bundled `lyrebird` pluggable transport for networks where Tor is blocked. Snowflake ships built-in bridge lines; obfs4 accepts user-supplied bridge lines.
 - **Leak prevention**: WebRTC non-proxied UDP disabled, DNS resolved through the proxy path, locale/timezone normalized (`en-US`, UTC) so the exit's country doesn't correlate to your locale.
 - **Verification, not vibes**: 🧅 Check fetches IP info over both direct and proxied sessions and shows the user real-vs-exit — a testable proof rather than a badge.
+- **Sentry monitoring**: the control port's `circuit-status` is read live so the user can see the actual guard/middle/exit relays (Onionoo detail: country, flags, Tor Project's `bad_exit` marker). On top of that, a continuous exit-tampering probe fetches fixed-marker plaintext pages through Tor *and* direct — an exit injecting or stripping content cannot hide. On confirmed tampering (≥2 modified probes, or 1 + BadExit) the browser issues NEWNYM immediately and re-probes the fresh exit — verified live.
+- **Honest limit**: passive logging by a relay cannot be detected client-side; the 3-hop split-knowledge design is the defense there. The probe catches what is catchable — active interference.
 
 ## 5. Fingerprinting resistance
 

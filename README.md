@@ -9,6 +9,8 @@ An Electron-based secure browser with:
 
 **Security & privacy**
 - Full anonymizer stack: Tor proxy toggle with exit-IP verification, rotation, bridges, and a kill switch that halts traffic when the Tor path can't be verified
+- **Sentry Tor monitoring**: live circuit view (guard/middle/exit with Tor Project flags + BadExit detection) and a continuous exit-tampering probe — if the exit modifies content, the browser rotates to a fresh circuit automatically
+- Differential AI self-test — proves the local model is genuinely running, not a canned verdict
 - On-device AI threat detection — heuristic + local model (Ollama, 127.0.0.1 only); no browsing data ever leaves the machine
 - **300,000+ domain blocking** (EasyList + EasyPrivacy + HaGeZi + weekly StevenBlack upstream sync) at ~0.5 µs per lookup — every network request checked
 - Anti-fingerprinting: WebGL/Canvas/UA spoofing controls, HTTPS-Only upgrades
@@ -34,6 +36,10 @@ Quick start (Windows)
 2. Open PowerShell in project root
 3. Run: `npm run backend:setup:win`
 4. Start app: `npm start`
+
+Roadmap
+-------
+- Mobile version (Android/iOS) is planned — the security model (local AI, sentry Tor monitoring, vault crypto) is designed to port.
 
 Notes
 -----

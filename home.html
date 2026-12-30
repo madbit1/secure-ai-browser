@@ -409,7 +409,9 @@
         { css: 'linear-gradient(160deg,#07251e 0%,#0b5a44 55%,#083a2e 100%)',
           cap: 'Optional Tor on every tab — exit verified, kill-switch enforced.' },
         { css: 'linear-gradient(160deg,#2b0f14 0%,#6e1f2d 55%,#401019 100%)',
-          cap: 'Zero telemetry — not a promise, an architecture.' }
+          cap: 'Zero telemetry — not a promise, an architecture.' },
+        { css: 'linear-gradient(150deg,#101a33 0%,#1a3a6e 50%,#0f2b52 100%)',
+          cap: 'Sentry Tor — your exit relay is probed for tampering every few minutes. Catch one snooping? You\'re auto-rotated to a fresh circuit instantly.' }
     ];
     async function initBackground() {
         if (!window.browserAPI || !browserAPI.appGetSettings) return;

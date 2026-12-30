@@ -132,7 +132,10 @@ let appSettings = {
   homeBgMode: 'showcase', homeBgCustom: '', homePromoSec: 15,
   // Donor unlock code (SAB-DONOR-XXXXXXXX.<ed25519 sig>) — verified
   // offline against the public key in donorCodeValid; skips promo.
-  donorCode: ''
+  donorCode: '',
+  // Continuous exit-tampering monitoring while Tor is up (auto-rotates
+  // away from a modifying exit). Default on.
+  torSnoopMonitor: true
 };
 
 // Donor code check — ed25519 signature over the "SAB-DONOR-XXXXXXXX" id.
@@ -1933,6 +1936,10 @@ async function engageKillSwitch(reason, opts = {}) {
 // the kill switch blocks all traffic rather than leaking.
 let torWatchdogTimer = null;
 const TOR_WATCHDOG_MS = 15000;
+// Tampering probes run every Nth watchdog tick (~5 min) — cheap but not
+// free, so they don't ride the 15s verify cadence.
+const SNOOP_EVERY_TICKS = 20;
+let torWatchdogTicks = 0;
 
 function startTorWatchdog() {
   if (torWatchdogTimer) return;
@@ -1946,6 +1953,9 @@ function startTorWatchdog() {
     const drifted = !!(verify.ip && lastExitIp && verify.ip !== lastExitIp);
     if (verify.ip) lastExitIp = verify.ip;
     broadcast('tor-status-changed', { enabled: true, ip: verify.ip, drifted });
+    if (appSettings.torSnoopMonitor !== false && ++torWatchdogTicks % SNOOP_EVERY_TICKS === 0) {
+      snoopMonitorTick(); // fire-and-forget — self-guarded by snoopBusy
+    }
   }, TOR_WATCHDOG_MS);
 }
 
@@ -2029,20 +2039,9 @@ async function torRelayDetails(fp) {
   }
 }
 
-ipcMain.handle('tor:snoopCheck', async () => {
-  const verify = await verifyTor();
-  const out = { torActive: verify.isTor, exitIp: verify.ip || null, hops: [], probes: [], tampered: false };
-  // Circuit hops + Onionoo detail (only meaningful while Tor is up)
-  if (verify.isTor) {
-    const circ = await backendCall('get', '/tor/circuit', 8000);
-    if (circ && circ.ok && circ.circuits && circ.circuits.length) {
-      const hops = circ.circuits[0];
-      out.hops = await Promise.all(hops.map(h =>
-        torRelayDetails(h.fingerprint).then(d => ({ ...d, position: h.position, controlNickname: h.nickname }))));
-      out.circuitCount = circ.circuits.length;
-    }
-  }
-  // Plaintext tampering probes — Tor vs. direct byte comparison
+// Runs the plaintext tampering probes; returns the per-endpoint list.
+async function runSnoopProbes() {
+  const probes = [];
   for (const p of SNOOP_PROBES) {
     try {
       const torRes = await session.defaultSession.fetch(p.url);
@@ -2067,20 +2066,78 @@ ipcMain.handle('tor:snoopCheck', async () => {
             : `response ${Math.round(delta * 100)}% larger than direct fetch`;
         }
       }
-      out.probes.push({ url: p.url, status, detail, torBytes: torBody.length });
+      probes.push({ url: p.url, status, detail, torBytes: torBody.length });
     } catch (e) {
-      out.probes.push({ url: p.url, status: 'error', detail: e.message });
+      probes.push({ url: p.url, status: 'error', detail: e.message });
     }
   }
-  // Verdict: one flaky endpoint is NOT evidence — a hostile exit modifies
-  // broadly. Tampered = 2+ modified probes, or 1 modified + a BadExit flag.
-  const modified = out.probes.filter(p => p.status === 'modified').length;
-  const badExit = out.hops.find(h => h.position === 'exit' && h.badExit);
-  out.badExitFlagged = !!badExit;
-  out.tampered = modified >= 2 || (modified >= 1 && out.badExitFlagged);
-  out.verdict = out.tampered ? 'tampered' : modified >= 1 ? 'suspicious' : 'clean';
+  return probes;
+}
+
+// Shared verdict rule: one flaky endpoint is NOT evidence — a hostile
+// exit modifies broadly. Tampered = 2+ modified probes, or 1 + BadExit.
+function snoopVerdict(probes, badExitFlagged) {
+  const modified = probes.filter(p => p.status === 'modified').length;
+  const tampered = modified >= 2 || (modified >= 1 && badExitFlagged);
+  return { modified, tampered, verdict: tampered ? 'tampered' : modified >= 1 ? 'suspicious' : 'clean' };
+}
+
+// Detected tampering → bail to a fresh circuit immediately, then re-probe
+// the new exit once. Returns the rotation outcome for callers/UI.
+async function snoopRotateAndRecheck() {
+  const rot = await rotateIdentity();
+  if (!rot || !rot.success) return { rotated: false };
+  const verify = await verifyTor();
+  const recheck = await runSnoopProbes();
+  const v = snoopVerdict(recheck, false);
+  return { rotated: true, newExitIp: verify.ip || null,
+           recheck, recheckVerdict: v.verdict };
+}
+
+ipcMain.handle('tor:snoopCheck', async () => {
+  const verify = await verifyTor();
+  const out = { torActive: verify.isTor, exitIp: verify.ip || null, hops: [], probes: [] };
+  if (verify.isTor) {
+    const circ = await backendCall('get', '/tor/circuit', 8000);
+    if (circ && circ.ok && circ.circuits && circ.circuits.length) {
+      const hops = circ.circuits[0];
+      out.hops = await Promise.all(hops.map(h =>
+        torRelayDetails(h.fingerprint).then(d => ({ ...d, position: h.position, controlNickname: h.nickname }))));
+      out.circuitCount = circ.circuits.length;
+    }
+  }
+  out.probes = await runSnoopProbes();
+  out.badExitFlagged = !!out.hops.find(h => h.position === 'exit' && h.badExit);
+  const v = snoopVerdict(out.probes, out.badExitFlagged);
+  out.modified = v.modified; out.tampered = v.tampered; out.verdict = v.verdict;
+  // Confirmed tampering → rotate immediately and re-check the new exit.
+  if (v.tampered) Object.assign(out, await snoopRotateAndRecheck());
   return out;
 });
+
+// Continuous snoop monitoring — piggybacks on the 15s watchdog, runs the
+// probes every ~5 min while Tor is up. A tampered exit is rotated away
+// automatically; the user gets a toolbar toast either way.
+let snoopBusy = false;
+async function snoopMonitorTick() {
+  if (snoopBusy || !torEnabled) return;
+  snoopBusy = true;
+  try {
+    const probes = await runSnoopProbes();
+    const v = snoopVerdict(probes, false);
+    if (v.verdict === 'tampered') {
+      const rot = await snoopRotateAndRecheck();
+      const stillBad = rot.recheckVerdict === 'tampered';
+      const msg = stillBad
+        ? '🚨 Tor exit keeps tampering after rotation — consider disabling Tor'
+        : `🚨 Tor exit was tampering — rotated to a new circuit${rot.newExitIp ? ' (' + rot.newExitIp + ')' : ''}`;
+      if (mainWindow) mainWindow.webContents.send('sec-event', { kind: 'tor-snoop', message: msg, type: stillBad ? 'error' : 'warn' });
+      broadcast('tor-status-changed', { enabled: true, ip: rot.newExitIp || lastExitIp, snoopTampered: true, stillTampering: stillBad });
+      if (rot.newExitIp) lastExitIp = rot.newExitIp;
+    }
+  } catch (e) { /* probe failures are silent — the watchdog handles dead Tor */ }
+  snoopBusy = false;
+}
 
 ipcMain.handle('tor-enable', async () => {
   const result = await enableTor();

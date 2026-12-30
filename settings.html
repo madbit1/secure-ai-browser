@@ -645,6 +645,10 @@
                             <button class="btn" onclick="runSnoopCheck()">🕵️ Run snoop check</button>
                             <span id="snoopStatus" style="font-size:12px;color:var(--text-dim);"></span>
                         </div>
+                        <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+                            <div class="toggle" id="snoopMonitorToggle" onclick="toggleSnoopMonitor(this)"></div>
+                            <span style="font-size:12px;color:var(--text-dim);">Monitor continuously (every ~5 min) — auto-rotate to a fresh circuit the moment tampering is detected</span>
+                        </div>
                         <div id="snoopResult" style="display:none;margin-top:10px;font-size:12.5px;line-height:1.7;"></div>
                     </div>
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
@@ -1640,6 +1644,14 @@
             }
         }
 
+        async function toggleSnoopMonitor(toggle) {
+            toggle.classList.toggle('active');
+            appSetSetting('torSnoopMonitor', toggle.classList.contains('active'));
+            showNotification(toggle.classList.contains('active')
+                ? 'Snoop monitor on — exits probed every ~5 min, auto-rotates on tampering'
+                : 'Snoop monitor off', 'info');
+        }
+
         async function runSnoopCheck() {
             const api = window.browserAPI;
             const status = document.getElementById('snoopStatus');
@@ -1673,10 +1685,16 @@
                 html += `&nbsp;&nbsp;${icon} ${escapeHtml(p.url)} — ${escapeHtml(p.detail)}<br>`;
             }
             html += '<br>';
+            if (r.rotated) {
+                html += '<b style="color:#d29922">↻ Auto-rotated</b> to a fresh circuit' +
+                    (r.newExitIp ? ' — new exit ' + escapeHtml(r.newExitIp) : '') +
+                    (r.recheckVerdict ? ' — re-check: <b>' + escapeHtml(r.recheckVerdict) + '</b>' : '') + '<br>';
+            }
             if (r.verdict === 'tampered') {
                 html += '<b style="color:#f85149">🚨 Exit relay is tampering with content.</b> ' +
+                    (r.rotated ? 'Already rotated away — monitoring continues.' :
                     '<a style="color:var(--accent);cursor:pointer" onclick="newTorIdentity()">Get a New Identity now</a> ' +
-                    'to land on a different relay.<br>';
+                    'to land on a different relay.') + '<br>';
             } else if (r.verdict === 'suspicious' || r.badExitFlagged) {
                 html += '<b style="color:#d29922">⚠️ One probe looked modified (or the exit is flagged).</b> Could be a ' +
                     'flaky endpoint — retest, or <a style="color:var(--accent);cursor:pointer" onclick="newTorIdentity()">rotate identity</a> ' +
@@ -3038,6 +3056,8 @@
                 const dc = document.getElementById('donorCodeIn');
                 if (dc) dc.value = s.donorCode || '';
                 refreshDonorBadge();
+                const sm = document.getElementById('snoopMonitorToggle');
+                if (sm) sm.classList.toggle('active', s.torSnoopMonitor !== false);
             });
         }
 
