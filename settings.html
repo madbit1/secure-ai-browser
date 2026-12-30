@@ -691,7 +691,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Test AI</div>
-                            <div class="setting-description">Classify a known-safe page to confirm the pipeline</div>
+                            <div class="setting-description">Sends a benign page AND an obvious phishing page through the real model — different verdicts prove it's genuinely running, plus live latency</div>
                         </div>
                         <button class="btn" onclick="testAI()">Run Test</button>
                     </div>
@@ -3390,11 +3390,17 @@
         }
 
         async function testAI() {
-            showNotification('Testing AI classification…', 'info');
+            showNotification('Running differential AI test — two live inferences…', 'info');
             const res = await window.browserAPI.aiTest();
             if (!res.ok) { uiAlert('AI test failed: ' + (res.error || 'unknown')); return; }
-            const v = res.verdict;
-            uiAlert(`🤖 AI verdict for example.com\n\nSafe: ${v.safe}\nRisk: ${v.risk}/100\nCategory: ${v.category}\nReason: ${v.reason}\nModel: ${v.model}`);
+            const line = c => c.verdict
+                ? `${c.name}: safe=${c.verdict.safe} risk=${c.verdict.risk}/100 ` +
+                  `category=${c.verdict.category} (${c.ms}ms)\n   "${c.verdict.reason}"`
+                : `${c.name}: no response`;
+            const verdict = res.differential
+                ? '✅ REAL INFERENCE — the model gave different judgments for safe vs. phishing input (a canned answer can\'t do that).'
+                : '⚠️ Both inputs got identical verdicts — model may be unreliable or not differentiating.';
+            uiAlert(`🤖 AI live test — model: ${res.model}\n\n${line(res.cases[0])}\n${line(res.cases[1])}\n\n${verdict}`);
         }
 
         // --- Legal ---

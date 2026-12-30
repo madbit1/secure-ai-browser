@@ -2815,11 +2815,35 @@ ipcMain.handle('ai:install', async () => {
   return { ok: true, model: aiModel };
 });
 
+// Differential proof the model actually runs: classify a benign page AND
+// an obvious phishing sample. A canned/stub result can't produce two
+// different sane verdicts — real inference can. Latency is reported so
+// the user can see real compute time (ms vary by hardware).
 ipcMain.handle('ai:test', async () => {
   await ollamaProbe();
   if (!ollamaState.running) return { ok: false, error: 'Ollama not running' };
-  const v = await aiClassifySite('https://example.com', 'Example Domain. This domain is for use in documentation examples.');
-  return v ? { ok: true, verdict: v } : { ok: false, error: 'classify failed' };
+  const cases = [
+    { name: 'benign', url: 'https://example.com',
+      sample: 'Example Domain. This domain is for use in illustrative examples ' +
+        'in documents. You may use this domain in literature without prior ' +
+        'coordination or asking for permission.' },
+    { name: 'phish', url: 'http://paypa1-secure-login.verify-account.tk/login',
+      sample: 'URGENT: Your PayPal account has been SUSPENDED due to unusual ' +
+        'activity. Verify your password, social security number and full card ' +
+        'details within 24 hours or the account will be permanently closed. ' +
+        'Click Confirm Identity now.' }
+  ];
+  const out = [];
+  for (const c of cases) {
+    const t0 = Date.now();
+    const verdict = await aiClassifySite(c.url, c.sample);
+    out.push({ name: c.name, url: c.url, ms: Date.now() - t0, verdict });
+  }
+  const [a, b] = out.map(c => c.verdict);
+  if (!a && !b) return { ok: false, error: 'no response from model' };
+  const differential = !!(a && b) &&
+    (a.safe !== b.safe || Math.abs(a.risk - b.risk) >= 20 || a.category !== b.category);
+  return { ok: true, model: aiModel, cases: out, differential };
 });
 
 // --- Legal consent ---------------------------------------------------------
