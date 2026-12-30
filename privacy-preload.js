@@ -426,6 +426,30 @@ function initAutofill() {
   }
 }
 
+// Report real user gestures to main — the popup blocker allows
+// window.open only within ~2.5s of one (OAuth flows) and denies
+// script/timer-driven popups.
+['pointerdown', 'mousedown', 'touchstart', 'keydown'].forEach(t =>
+  window.addEventListener(t, () =>
+    ipcRenderer.invoke('user-gesture').catch(() => {}), { capture: true, passive: true }));
+
+// OAuth popup bridge: an allowed popup window can't get a real
+// window.opener in this Electron version (BrowserView opener lives in a
+// separate process). Main injects a postMessage shim there and relays the
+// payload here as 'popup-msg' — re-dispatch it as a real MessageEvent so
+// the page's message listeners complete the sign-in flow.
+ipcRenderer.on('popup-msg', (_e, payload) => {
+  try {
+    const { data, targetOrigin, origin } = payload || {};
+    // Deliver only when the sender's claimed target matches this page —
+    // same check the browser applies to real postMessage.
+    if (targetOrigin && targetOrigin !== '*' && targetOrigin !== location.origin) return;
+    webFrame.executeJavaScript(
+      `window.dispatchEvent(new MessageEvent('message', ${JSON.stringify({ data: data, origin: origin || '*' })}))`
+    ).catch(() => {});
+  } catch (e) {}
+});
+
 // Ctrl+wheel page zoom — wheel isn't a key event so before-input-event
 // can't see it; ask main to zoom this webContents.
 window.addEventListener('wheel', e => {
