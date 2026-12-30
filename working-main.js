@@ -248,7 +248,11 @@ function getDtView() {
   if (dtView) return dtView;
   dtView = new BrowserView({ webPreferences: {
     preload: path.join(__dirname, 'devtools-splitter-preload.js'),
-    contextIsolation: true, sandbox: true
+    contextIsolation: true, sandbox: true,
+    // DevTools frontends stall badly under background throttling —
+    // noticeable stutter when the inspected page navigates. It's a
+    // user-facing panel while docked, so keep it fully scheduled.
+    backgroundThrottling: false
   } });
   // The strip only receives events while the cursor is over its own native
   // view — dragging right (shrink) enters the devtools view and events are
@@ -308,12 +312,19 @@ function dockDevTools() {
   const top = chromeHeightPx + chromeSheetHeight;
   const dw = dtDockWidth();
   const vh = Math.max(0, h - top);
-  mainWindow.addBrowserView(dtView);
-  mainWindow.addBrowserView(getDtSep());
+  // addBrowserView only on first attach — this runs per drag-move and
+  // re-adding an owned view churns the compositor every frame.
+  if (dtView.webContents.getOwnerWindow() !== mainWindow) {
+    mainWindow.addBrowserView(dtView);
+    mainWindow.addBrowserView(getDtSep());
+  }
   dtSep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
   dtView.setBounds({ x: w - dw, y: top, width: dw, height: vh });
-  mainWindow.setTopBrowserView(dtSep);  // splitter on top of the page view
-  mainWindow.setTopBrowserView(dtView);
+  const views = mainWindow.getBrowserViews();
+  if (views[views.length - 1] !== dtView || views[views.length - 2] !== dtSep) {
+    mainWindow.setTopBrowserView(dtSep);  // splitter on top of the page view
+    mainWindow.setTopBrowserView(dtView);
+  }
   layoutActiveView();
 }
 function undockDevTools() {
@@ -937,7 +948,9 @@ function layoutActiveView() {
     });
     // Tab switches re-add page views above the devtools views — re-attach
     // them if a setBrowserView swap detached them, then keep them on top
-    // so the dock stays visible while DevTools is open.
+    // so the dock stays visible while DevTools is open. Only reorder when
+    // the top actually changed — every setTop is a compositor pass, and
+    // navigation fires several layouts in a row (the dock stutter).
     if (dockedW) {
       try {
         if (dtView.webContents.getOwnerWindow() !== mainWindow) {
@@ -945,8 +958,11 @@ function layoutActiveView() {
           mainWindow.addBrowserView(dtSep);
           dockDevTools();
         } else {
-          mainWindow.setTopBrowserView(dtSep);
-          mainWindow.setTopBrowserView(dtView);
+          const views = mainWindow.getBrowserViews();
+          if (views[views.length - 1] !== dtView || views[views.length - 2] !== dtSep) {
+            mainWindow.setTopBrowserView(dtSep);
+            mainWindow.setTopBrowserView(dtView);
+          }
         }
       } catch (e) { /* z-order nicety only */ }
     }
