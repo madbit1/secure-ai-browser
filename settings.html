@@ -2368,7 +2368,8 @@
                 vaultUnlocked = false; storedPasswords = [];
                 document.getElementById('vaultStatus').textContent = 'Not initialized';
                 document.getElementById('vaultStatus').className = 'status-indicator status-disconnected';
-                uiAlert(`Vault wiped (${r.wipedEntries} passwords, ${r.wipedCards} cards deleted).\n\nReload this page to create a fresh vault — choose a master password you will remember and SAVE the recovery key it shows you.`);
+                document.getElementById('masterPasswordInput')?.focus();
+                uiAlert(`Vault wiped (${r.wipedEntries} passwords, ${r.wipedCards} cards deleted).\n\nTo create a fresh vault: type a NEW master password (10+ characters) in the Master Password field above and click Unlock — then SAVE the recovery key it shows you.`);
             } else {
                 uiAlert((r && r.error) || 'Reset failed');
             }
@@ -2846,7 +2847,7 @@
             return new Promise(resolve => {
                 const overlay = showModal(message, `<input id="__uiPromptInput" type="${secret ? 'password' : 'text'}" value="${escapeHtml(defaultValue)}" style="width:100%;padding:8px;border:1px solid var(--border,#30363d);border-radius:6px;background:var(--bg,#0d1117);color:var(--text,#e6edf3);box-sizing:border-box;">`, [
                     { label: 'Cancel', onClick: () => resolve(null) },
-                    { label: 'OK', primary: true, onClick: () => resolve(document.getElementById('__uiPromptInput').value) }
+                    { label: 'OK', primary: true, onClick: () => resolve(input.value) }
                 ]);
                 const input = overlay.querySelector('#__uiPromptInput');
                 input.focus(); input.select();
