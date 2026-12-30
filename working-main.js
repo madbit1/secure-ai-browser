@@ -16,6 +16,33 @@ const SmartCookieHandler = require('./smart-cookie-handler.js');
 // anything; it was just reading a different, empty folder.
 app.setPath('userData', path.join(app.getPath('appData'), 'secure-ai-browser'));
 
+// Default-browser handoff: Windows passes the clicked link as an argv
+// entry. The first instance picks it up after session restore; later
+// launches arrive through the single-instance event and open as a tab in
+// the existing window instead of spawning a whole second app.
+function urlFromArgv(argv) {
+  for (let i = argv.length - 1; i > 0; i--) {
+    if (/^https?:\/\//i.test(argv[i])) return argv[i];
+  }
+  return '';
+}
+let pendingExternalUrl = urlFromArgv(process.argv);
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const u = urlFromArgv(argv);
+    if (u && typeof createTab === 'function') createTab(u);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
 // Migrate a packaged-build profile dir into the pinned one if it ever got
 // created — fill gaps only, never overwrite existing dev data.
 try {
@@ -666,9 +693,14 @@ function createWindow() {
   mainWindow.on('maximize', redock);
   mainWindow.on('unmaximize', redock);
   
-  // Create first tab after window loads — restore the previous session
+  // Create first tab after window loads — restore the previous session,
+  // then open whatever URL the OS launched us with (default-browser link).
   mainWindow.webContents.once('did-finish-load', () => {
     restoreSession();
+    if (pendingExternalUrl) {
+      createTab(pendingExternalUrl);
+      pendingExternalUrl = '';
+    }
   });
 
   setupAutoUpdate();
@@ -3146,6 +3178,14 @@ app.whenReady().then(async () => {
   loadTrustList();
   loadAppSettings();
   applyHostResolver();
+  // Register as an http(s) handler so Windows offers us in Default Apps and
+  // routes links here. Packaged only — dev would register electron.exe.
+  if (app.isPackaged) {
+    try {
+      app.setAsDefaultProtocolClient('http');
+      app.setAsDefaultProtocolClient('https');
+    } catch (e) { /* registry write best-effort */ }
+  }
   loadExtensions();
   loadChromeExtStore();
   await loadChromeExtensionsInto(session.defaultSession);
