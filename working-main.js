@@ -66,6 +66,25 @@ app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_pro
 // differs from UI locale (common under Tor, where exits are foreign)
 app.commandLine.appendSwitch('disable-features', 'Translate,TranslateUI');
 
+// Hardware acceleration — must be decided BEFORE app ready. Read the
+// setting file synchronously (loadAppSettings runs too late for this).
+// ON: push GPU rasterization even on drivers Chromium's blocklist rejects
+// (common on laptops/VMs — the main reason pages feel CPU-bound).
+// OFF: disableHardwareAcceleration — software/CPU fallback for broken
+// drivers or machines where the GPU is slower than the CPU.
+try {
+  const early = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'app_settings.json'), 'utf8'));
+  if (early.hardwareAccel === false) {
+    app.disableHardwareAcceleration();
+  } else {
+    app.commandLine.appendSwitch('ignore-gpu-blocklist');
+    app.commandLine.appendSwitch('enable-gpu-rasterization');
+  }
+} catch (e) {
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+}
+
 const BACKEND_URL = 'http://127.0.0.1:5005';
 const TOR_SOCKS = '127.0.0.1:9050';
 
@@ -103,7 +122,10 @@ let appSettings = {
   uiScale: 'normal',
   // Webhook that receives a POST on every vault unlock attempt — success or
   // failure. Point it at Discord/Telegram/n8n/IFTTT etc. Empty = off.
-  vaultAlertWebhook: ''
+  vaultAlertWebhook: '',
+  // GPU rendering — read pre-ready from the file (see appendSwitch block).
+  // false = software/CPU rasterization for broken drivers.
+  hardwareAccel: true
 };
 
 // Vault unlock alerts — fire-and-forget POST to the configured webhook.

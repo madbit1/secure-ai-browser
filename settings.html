@@ -351,6 +351,17 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Hardware acceleration</div>
+                            <div class="setting-description">Use the GPU for page rendering and compositing. Turn OFF to fall back to CPU rendering if you see glitches, artifacts, or run inside a VM. Requires restart.</div>
+                        </div>
+                        <select id="hwAccelSel" onchange="setHardwareAccel(this.value)"
+                                style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;">
+                            <option value="on">GPU (recommended)</option>
+                            <option value="off">CPU (software)</option>
+                        </select>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Accent Color</div>
                             <div class="setting-description">Links, highlights, and active indicators</div>
                         </div>
@@ -2821,6 +2832,12 @@
                 window.browserAPI.appSetSetting('uiScale', v);
             }
         }
+        function setHardwareAccel(v) {
+            if (window.browserAPI && window.browserAPI.appSetSetting) {
+                window.browserAPI.appSetSetting('hardwareAccel', v !== 'off');
+                showNotification(v === 'off' ? 'CPU rendering on restart' : 'GPU rendering on restart', 'info');
+            }
+        }
         // Restore zoom/density picks on load
         if (window.browserAPI && window.browserAPI.appGetSettings) {
             window.browserAPI.appGetSettings().then(s => {
@@ -2832,6 +2849,8 @@
                 }
                 const u = document.getElementById('uiScaleSel');
                 if (u && s.uiScale) u.value = s.uiScale;
+                const h = document.getElementById('hwAccelSel');
+                if (h) h.value = s.hardwareAccel === false ? 'off' : 'on';
             });
         }
 
