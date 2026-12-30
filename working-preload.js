@@ -111,6 +111,9 @@ const browserAPI = {
     ipcRenderer.on('password-save-prompt', (_e, d) => cb(d)),
   vaultUnlockRecovery: (secretKey) =>
     ipcRenderer.invoke('vault:unlockRecovery', { secretKey }),
+  vaultGenerateEmailCode: () => ipcRenderer.invoke('vault:generateEmailCode'),
+  vaultRevokeEmailCode: () => ipcRenderer.invoke('vault:revokeEmailCode'),
+  vaultEmailCodeStatus: () => ipcRenderer.invoke('vault:emailCodeStatus'),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
   zoomReset: () => ipcRenderer.invoke('zoom:reset'),
   onZoomLevel: (cb) => ipcRenderer.on('zoom-level', (_e, d) => cb(d)),
