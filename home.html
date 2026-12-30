@@ -50,8 +50,19 @@
 
         .search-box {
             display: flex;
-            width: min(560px, 92vw);
+            width: min(640px, 92vw);
             margin-bottom: 34px;
+        }
+        .search-box select {
+            padding: 0 10px;
+            font-size: 13px;
+            background: var(--surface-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 24px 0 0 24px;
+            border-right: none;
+            outline: none;
+            cursor: pointer;
         }
         .search-box input {
             flex: 1;
@@ -60,7 +71,6 @@
             background: var(--surface);
             color: var(--text);
             border: 1px solid var(--border);
-            border-radius: 24px 0 0 24px;
             outline: none;
         }
         .search-box input:focus { border-color: var(--accent); }
@@ -196,15 +206,16 @@
     </div>
 
     <form class="search-box" id="searchForm">
+        <select id="engineSel" title="Search engine"></select>
         <input type="text" id="searchInput" placeholder="Search the web" autofocus>
         <button type="submit">Search</button>
     </form>
 
     <div class="tiles">
-        <a class="tile" href="secure://settings#help"><span class="icon">📖</span><span class="name">Help &amp; Guide</span></a>
-        <a class="tile" href="secure://settings"><span class="icon">⚙️</span><span class="name">Settings</span></a>
+        <a class="tile" href="#" onclick="openPage('secure://settings#help');return false"><span class="icon">📖</span><span class="name">Help &amp; Guide</span></a>
+        <a class="tile" href="#" onclick="openPage('secure://settings');return false"><span class="icon">⚙️</span><span class="name">Settings</span></a>
         <a class="tile" id="tileSupport" href="#support"><span class="icon">💜</span><span class="name">Support</span></a>
-        <a class="tile" href="https://github.com/madbit1/secure-ai-browser" target="_blank"><span class="icon">⭐</span><span class="name">GitHub</span></a>
+        <a class="tile" href="#" onclick="openPage('https://github.com/madbit1/secure-ai-browser');return false"><span class="icon">⭐</span><span class="name">GitHub</span></a>
     </div>
 
     <div class="support" id="supportCard">
@@ -238,11 +249,37 @@
     </section>
 
 <script>
+    // Internal/external links go through the app API — plain secure://
+    // hrefs can be swallowed as "unknown scheme" from a file:// page.
+    function openPage(u) {
+        if (window.browserAPI && browserAPI.createTab) browserAPI.createTab(u);
+        else window.location.href = u;
+    }
+
+    // Search engines — same key the address bar reads (shared localStorage).
+    const ENGINES = {
+        google:     'https://www.google.com/search?q=',
+        bing:       'https://www.bing.com/search?q=',
+        duckduckgo: 'https://duckduckgo.com/?q=',
+        brave:      'https://search.brave.com/search?q=',
+        startpage:  'https://www.startpage.com/sp/search?query='
+    };
+    const ENGINE_NAMES = { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave', startpage: 'Startpage' };
+    const sel = document.getElementById('engineSel');
+    for (const [k, n] of Object.entries(ENGINE_NAMES)) {
+        const o = document.createElement('option');
+        o.value = k; o.textContent = n;
+        sel.appendChild(o);
+    }
+    try { sel.value = localStorage.getItem('search-engine') || 'google'; } catch (e) { sel.value = 'google'; }
+    sel.addEventListener('change', () => {
+        try { localStorage.setItem('search-engine', sel.value); } catch (e) {}
+    });
+
     document.getElementById('searchForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const q = document.getElementById('searchInput').value.trim();
-        if (q) window.location.href =
-            'https://www.google.com/search?q=' + encodeURIComponent(q);
+        if (q) window.location.href = (ENGINES[sel.value] || ENGINES.google) + encodeURIComponent(q);
     });
 
     // Match the app theme — same localStorage key the chrome uses

@@ -108,7 +108,27 @@ const DT_DOCK_W = 480;
 const DT_SEP_W = 8;    // splitter strip width — the visible separator
 function getDtView() {
   if (dtView) return dtView;
-  dtView = new BrowserView({ webPreferences: { contextIsolation: true, sandbox: true } });
+  dtView = new BrowserView({ webPreferences: {
+    preload: path.join(__dirname, 'devtools-splitter-preload.js'),
+    contextIsolation: true, sandbox: true
+  } });
+  // The strip only receives events while the cursor is over its own native
+  // view — dragging right (shrink) enters the devtools view and events are
+  // swallowed, which is why the dock only widened. Relay moves from inside
+  // the devtools page too so both directions track.
+  dtView.webContents.on('dom-ready', () => {
+    dtView.webContents.executeJavaScript(`
+      document.addEventListener('pointermove', e => { if (e.buttons & 1) window.dtSplit && window.dtSplit.move(); }, true);
+      document.addEventListener('pointerup',   () => window.dtSplit && window.dtSplit.up(), true);
+    `).catch(() => {});
+  });
+  // Belt-and-suspenders: native-level events still fire even if the devtools
+  // page's DOM swallows the injected listeners above.
+  dtView.webContents.on('before-input-event', (_e, input) => {
+    if (!dtDragging) return;
+    if (input.type === 'mouseMove') ipcMain.emit('dt-split-move', _e);
+    else if (input.type === 'mouseUp') ipcMain.emit('dt-split-up', _e);
+  });
   return dtView;
 }
 function getDtSep() {
@@ -165,20 +185,36 @@ function undockDevTools() {
   }
   layoutActiveView(); // restore the view to full width
 }
-// Splitter drag: the strip's page captures the pointer and reports drag
-// state; the actual width is read from the live cursor position so the
-// dock edge tracks the mouse even outside the strip.
-ipcMain.on('dt-split-down', () => {});
+// Splitter drag: the strip reports drag start/end; moves are relayed from
+// the strip, the devtools view AND the page (via privacy-preload) — the
+// strip alone can't see the cursor once it crosses into another view.
+// Width comes from the live cursor position so the edge tracks the mouse.
+let dtDragging = false;
+let dtDragIdle = null;
+function dtDragFlag(on) {
+  dtDragging = on;
+  for (const t of tabs) {
+    try { t.view.webContents.send('dt-drag-flag', on); } catch (e) {}
+  }
+}
+ipcMain.on('dt-split-down', () => dtDragFlag(true));
 ipcMain.on('dt-split-move', () => {
-  if (!dtDocked() || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!dtDragging || !dtDocked() || !mainWindow || mainWindow.isDestroyed()) return;
   const { w } = visibleContentSize();
   const cb = mainWindow.getContentBounds();
   const rightEdge = cb.x + w; // screen-space x of the dock's right edge (DIP)
   const cur = screen.getCursorScreenPoint();
   dtUserW = Math.max(200, Math.min(Math.round(rightEdge - cur.x), Math.floor(w * 0.7)));
   dockDevTools();
+  // If the pointer was released somewhere no view could report it, stop
+  // the drag after a quiet interval instead of resizing on stray moves.
+  if (dtDragIdle) clearTimeout(dtDragIdle);
+  dtDragIdle = setTimeout(() => dtDragFlag(false), 400);
 });
-ipcMain.on('dt-split-up', () => {});
+ipcMain.on('dt-split-up', () => {
+  if (dtDragIdle) clearTimeout(dtDragIdle);
+  dtDragFlag(false);
+});
 
 function attachInputHandlers(wc) {
   // All devtools render into dtView and dock inside the page area.
@@ -610,11 +646,21 @@ function layoutActiveView() {
       width: Math.max(0, baseW - dockedW),
       height: Math.max(0, bounds.height - y)
     });
-    // Tab switches re-add page views above the devtools view — keep it on
-    // top, but only if it's actually attached (setBrowserView swaps can
-    // leave it detached on some lifecycle edges — unguarded this throws).
-    if (dockedW && dtView.webContents.getOwnerWindow() === mainWindow)
-      mainWindow.setTopBrowserView(dtView);
+    // Tab switches re-add page views above the devtools views — re-attach
+    // them if a setBrowserView swap detached them, then keep them on top
+    // so the dock stays visible while DevTools is open.
+    if (dockedW) {
+      try {
+        if (dtView.webContents.getOwnerWindow() !== mainWindow) {
+          mainWindow.addBrowserView(dtView);
+          mainWindow.addBrowserView(dtSep);
+          dockDevTools();
+        } else {
+          mainWindow.setTopBrowserView(dtSep);
+          mainWindow.setTopBrowserView(dtView);
+        }
+      } catch (e) { /* z-order nicety only */ }
+    }
   }
 }
 
@@ -971,7 +1017,19 @@ function switchTab(index) {
     activeTabIndex = index;
     mainWindow.setBrowserView(tabs[index].view);
     layoutActiveView();
-    
+
+    // The docked DevTools follows the active tab — staying open while the
+    // user moves between pages instead of inspecting a hidden one.
+    const newWc = tabs[index].view.webContents;
+    if (dtDocked() && newWc !== dtAttached && !newWc.isDestroyed()) {
+      if (newWc.isDevToolsOpened()) {
+        dtAttached = newWc;
+        dockDevTools();
+      } else {
+        newWc.openDevTools({ mode: 'detach' }); // devtools-opened docks it
+      }
+    }
+
     updateTabsList();
     mainWindow.webContents.send('url-changed', tabs[index].url);
   }
@@ -1028,6 +1086,10 @@ function closeTab(index) {
     if (/^https?:/i.test(closing.url || '')) {
       closedTabs.push({ url: closing.url, container: closing.container || 'default' });
       if (closedTabs.length > 25) closedTabs.shift();
+    }
+    if (dtAttached === closing.view.webContents) {
+      dtAttached = null;
+      undockDevTools();
     }
     closing.view.webContents.destroy();
     tabs.splice(index, 1);

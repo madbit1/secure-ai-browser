@@ -431,3 +431,16 @@ if (document.readyState === 'loading') {
 } else {
   initAutofill();
 }
+
+// DevTools-splitter drag relay: while the main process says a dock drag is
+// active, pointer movement over this page reports it — the 8px strip alone
+// can't see the cursor once it crosses into a different BrowserView, which
+// made the dock only ever widen, never shrink.
+let __dtDragOn = false;
+ipcRenderer.on('dt-drag-flag', (_e, on) => { __dtDragOn = !!on; });
+document.addEventListener('pointermove', (e) => {
+  if (__dtDragOn && (e.buttons & 1)) ipcRenderer.send('dt-split-move');
+}, true);
+document.addEventListener('pointerup', () => {
+  if (__dtDragOn) ipcRenderer.send('dt-split-up');
+}, true);
