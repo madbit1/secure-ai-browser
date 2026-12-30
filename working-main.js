@@ -92,7 +92,10 @@ let appSettings = {
   // These are real enforcement switches — values here are read by
   // hardenSession (webRequest), the window-open handler and the fp preload.
   blockPopups: true, blockTrackers: true, antiFingerprint: true,
-  blockCookies: true, dnsOverHttps: true, autoFill: true
+  blockCookies: true, dnsOverHttps: true, autoFill: true,
+  // Which password manager handles detected logins: our encrypted vault,
+  // a third-party extension (Bitwarden etc. installed by the user), or none.
+  passwordManager: 'builtin'
 };
 
 function loadAppSettings() {
@@ -121,6 +124,12 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
     const v = String(value || '').trim();
     appSettings.homepage = (/^secure:\/\/(home|settings|donate)/.test(v) || /^https:\/\//i.test(v))
       ? v : 'secure://home';
+    saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'passwordManager') {
+    const v = String(value || '');
+    appSettings.passwordManager = ['builtin', 'external', 'off'].includes(v) ? v : 'builtin';
     saveAppSettings();
     return appSettings;
   }
@@ -1746,24 +1755,113 @@ ipcMain.handle('login:fillData', async (_e, id) => {
   return { ok: true, username: entry.username, password: entry.password };
 });
 
-// Called by the page preload when a login form is submitted
-ipcMain.handle('login:capture', async (_e, { host, username, password }) => {
+// --- Save-password prompt flow -------------------------------------------
+// Detected credentials never save silently — they're stashed in memory and
+// the chrome shows a consent bar (Save / Never for this site / dismiss).
+// Nothing hits disk until the user picks Save.
+const neverSavePath = () => path.join(app.getPath('userData'), 'never_save.json');
+let neverSaveHosts = new Set();
+try {
+  neverSaveHosts = new Set(JSON.parse(fs.readFileSync(neverSavePath(), 'utf8')));
+} catch (e) { /* first run */ }
+function persistNeverSave() {
+  try { fs.writeFileSync(neverSavePath(), JSON.stringify([...neverSaveHosts])); } catch (e) {}
+}
+const pendingLogins = new Map(); // id -> { host, username, password, existingId, timer }
+
+// Called by the page preload when a login form is submitted.
+ipcMain.handle('login:capture', async (e, { host, username, password }) => {
+  const h = String(host || '').toLowerCase();
+  if (!h || !password) return { ok: true, saved: false };
+  if (appSettings.passwordManager !== 'builtin' || appSettings.autoFill === false) {
+    return { ok: true, saved: false, reason: 'password manager off/external' };
+  }
+  if (neverSaveHosts.has(h)) return { ok: true, saved: false, reason: 'declined' };
+
   const vault = await getVault();
   const res = await vault.listEntries();
-  if (!res.ok) return { ok: false, saved: false, reason: 'Vault locked' };
-  const h = String(host || '').toLowerCase();
-  const existing = res.items.find(e => hostOf(e.url) === h && e.username === username);
-  if (existing) {
-    if (existing.password === password) return { ok: true, saved: false, reason: 'already stored' };
-    await vault.deleteEntry(existing.id);
-    await vault.addEntry({ title: h, url: 'https://' + h, username, password, created: new Date().toISOString() });
-    if (mainWindow) mainWindow.webContents.send('sec-event', { message: `🔐 Login updated for ${h}`, type: 'success' });
-    return { ok: true, saved: true, updated: true };
+  const unlocked = res.ok;
+  let existing = null;
+  if (unlocked) {
+    existing = res.items.find(x => hostOf(x.url) === h && x.username === username) || null;
+    if (existing && existing.password === password) {
+      return { ok: true, saved: false, reason: 'already stored' };
+    }
   }
-  await vault.addEntry({ title: h, url: 'https://' + h, username, password, created: new Date().toISOString() });
-  if (mainWindow) mainWindow.webContents.send('sec-event', { message: `🔐 Login saved for ${h}`, type: 'success' });
+
+  const id = crypto.randomBytes(8).toString('hex');
+  const timer = setTimeout(() => pendingLogins.delete(id), 2 * 60 * 1000);
+  pendingLogins.set(id, { host: h, username, password, existingId: existing ? existing.id : null, timer });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('password-save-prompt', {
+      id, host: h, username, locked: !unlocked, update: !!existing
+    });
+  }
+  return { ok: true, saved: false, prompted: true };
+});
+
+// The chrome's consent bar reports the user's choice back here.
+ipcMain.handle('password-save:decide', async (_e, { id, action, secret }) => {
+  const p = pendingLogins.get(id);
+  if (!p) return { ok: false, error: 'Prompt expired' };
+  clearTimeout(p.timer);
+
+  if (action === 'never') {
+    pendingLogins.delete(id);
+    neverSaveHosts.add(p.host);
+    persistNeverSave();
+    return { ok: true };
+  }
+  if (action !== 'save' && action !== 'unlock') {
+    pendingLogins.delete(id); // dismiss
+    return { ok: true };
+  }
+
+  const vault = await getVault();
+  if (action === 'unlock') {
+    // secret = { mode: 'password'|'recovery', value }
+    let r = (secret && secret.mode === 'recovery')
+      ? await vault.unlockWithRecovery({ secretKey: secret.value })
+      : await vault.unlockVault({ masterPassword: secret && secret.value });
+    // First run from the prompt bar: no vault yet — create it with the
+    // password the user just chose, so Save doesn't dead-end in Settings.
+    if (!r.ok && /not initialized/i.test(r.error || '')) {
+      if (secret && secret.mode === 'recovery') {
+        return { ok: false, error: 'No vault yet — create one in Settings first' };
+      }
+      const pw = secret && secret.value;
+      if (!pw || pw.length < 10) {
+        return { ok: false, error: 'Choose a master password of at least 10 characters' };
+      }
+      r = await vault.initializeVault({ masterPassword: pw });
+      if (r.ok && r.secretKey && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('sec-event', {
+          message: `🔐 Vault created — recovery key: ${r.secretKey} (save it, shown once)`,
+          type: 'success'
+        });
+      }
+    }
+    if (!r.ok) return { ok: false, error: r.error || 'Unlock failed' };
+  }
+
+  if (p.existingId) await vault.deleteEntry(p.existingId);
+  const add = await vault.addEntry({
+    title: p.host, url: 'https://' + p.host,
+    username: p.username, password: p.password,
+    created: new Date().toISOString()
+  });
+  pendingLogins.delete(id);
+  if (!add.ok) return { ok: false, error: add.error || 'Save failed' };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('sec-event', {
+      message: `🔐 ${p.existingId ? 'Login updated' : 'Login saved'} for ${p.host}`, type: 'success'
+    });
+  }
   return { ok: true, saved: true };
 });
+
+ipcMain.handle('vault:unlockRecovery', async (_e, { secretKey }) =>
+  (await getVault()).unlockWithRecovery({ secretKey }));
 
 // --- .secx extensions: our own single-file format -----------------------
 // A .secx file is JSON: { name, version, description, matches: [glob],

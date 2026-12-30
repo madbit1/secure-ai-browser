@@ -331,6 +331,41 @@
             min-height: 26px;
         }
 
+        /* Save-password consent bar — slides in under the favorites bar */
+        #pwPrompt {
+            display: none;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 14px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+        }
+        #pwPrompt.show { display: flex; }
+        #pwPromptText { flex: 0 1 auto; }
+        #pwPromptSecret {
+            flex: 0 1 260px;
+            padding: 5px 10px;
+            font-size: 12.5px;
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            outline: none;
+        }
+        #pwPromptSecret:focus { border-color: var(--accent); }
+        #pwPrompt button {
+            padding: 5px 14px;
+            font-size: 12.5px;
+            border-radius: 6px;
+            cursor: pointer;
+            border: 1px solid var(--border);
+        }
+        #pwPrompt .pw-save { background: var(--accent-dim); color: #fff; border-color: transparent; font-weight: 600; }
+        #pwPrompt .pw-muted { background: transparent; color: var(--text-dim); }
+        #pwPrompt .pw-muted:hover { color: var(--text); }
+        #pwPrompt .pw-error { color: var(--warning); font-size: 12px; }
+
         #favDropdown {
             position: fixed; top: 110px; left: 60px; z-index: 10000;
             background: var(--bg); border: 1px solid var(--border);
@@ -534,6 +569,16 @@
     </div>
     <div id="favDropdown"></div>
 
+    <!-- Save-password consent bar — detected logins never save silently -->
+    <div id="pwPrompt">
+        <span id="pwPromptText"></span>
+        <input id="pwPromptSecret" type="password" autocomplete="off"
+               placeholder="Master password or recovery key" style="display:none;">
+        <button id="pwPromptSave" class="pw-save"></button>
+        <button id="pwPromptNever" class="pw-muted" title="Don't ask again for this site">Never</button>
+        <button id="pwPromptClose" class="pw-muted" title="Not now">×</button>
+    </div>
+
     <div id="findBar">
         <input id="findInput" placeholder="Find in page">
         <span id="findCount"></span>
@@ -621,6 +666,63 @@
                 });
             }
         }
+        // --- Save-password consent bar ------------------------------------
+        // Detected logins arrive here as a prompt; nothing is written to
+        // the vault until the user clicks Save/Update.
+        let pwPromptId = null;
+        function hidePwPrompt() {
+            pwPromptId = null;
+            const bar = document.getElementById('pwPrompt');
+            if (bar) bar.classList.remove('show');
+            const s = document.getElementById('pwPromptSecret');
+            if (s) { s.value = ''; s.style.display = 'none'; }
+            const err = bar && bar.querySelector('.pw-error');
+            if (err) err.remove();
+            if (typeof reportChromeHeight === 'function') reportChromeHeight();
+        }
+        function pwPromptError(msg) {
+            const bar = document.getElementById('pwPrompt');
+            if (!bar) return;
+            bar.querySelector('.pw-error')?.remove();
+            const e = document.createElement('span');
+            e.className = 'pw-error';
+            e.textContent = msg;
+            bar.appendChild(e);
+        }
+        function pwPromptDecide(action) {
+            if (!pwPromptId) { hidePwPrompt(); return; }
+            const id = pwPromptId;
+            let secret = null;
+            if (action === 'unlock') {
+                const v = document.getElementById('pwPromptSecret').value;
+                if (!v) { pwPromptError('Enter your master password or recovery key'); return; }
+                // 64-hex = recovery key, anything else = master password
+                secret = { mode: /^[0-9a-f]{64}$/i.test(v.trim()) ? 'recovery' : 'password', value: v.trim() };
+            }
+            browserAPI.passwordSaveDecide(id, action, secret).then(r => {
+                if (r && r.ok) hidePwPrompt();
+                else pwPromptError((r && r.error) || 'Failed');
+            });
+        }
+        if (window.browserAPI && window.browserAPI.onPasswordSavePrompt) {
+            window.browserAPI.onPasswordSavePrompt(d => {
+                pwPromptId = d.id;
+                const bar = document.getElementById('pwPrompt');
+                const secret = document.getElementById('pwPromptSecret');
+                const saveBtn = document.getElementById('pwPromptSave');
+                document.getElementById('pwPromptText').textContent =
+                    `🔐 ${d.update ? 'Update' : 'Save'} password for ${d.username} on ${d.host}?` +
+                    (d.locked ? ' Vault is locked — ' : '');
+                secret.style.display = d.locked ? '' : 'none';
+                saveBtn.textContent = d.locked ? 'Unlock & Save' : (d.update ? 'Update' : 'Save');
+                saveBtn.onclick = () => pwPromptDecide(d.locked ? 'unlock' : 'save');
+                document.getElementById('pwPromptNever').onclick = () => pwPromptDecide('never');
+                document.getElementById('pwPromptClose').onclick = () => pwPromptDecide('dismiss');
+                bar.classList.add('show');
+                if (typeof reportChromeHeight === 'function') reportChromeHeight();
+            });
+        }
+
         async function getHomepage() {
             try {
                 if (window.browserAPI && window.browserAPI.appGetSettings) {

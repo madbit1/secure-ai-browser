@@ -650,6 +650,18 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Password manager</div>
+                            <div class="setting-description">Who handles detected logins — our encrypted vault (asks before saving), a third-party extension you installed, or nobody.</div>
+                        </div>
+                        <select id="passwordManagerSel" onchange="setPasswordManager(this.value)"
+                                style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;">
+                            <option value="builtin">Built-in vault</option>
+                            <option value="external">Third-party extension</option>
+                            <option value="off">Off — never save</option>
+                        </select>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Master Password</div>
                             <div class="setting-description">Unlock vault or change master password</div>
                         </div>
@@ -657,6 +669,16 @@
                             <input type="password" placeholder="Master password" id="masterPasswordInput" style="margin-right: 10px;">
                             <button class="btn" onclick="unlockVault()" id="unlockBtn">Unlock</button>
                             <button class="btn" onclick="changeMasterPassword()" style="margin-left: 5px;">Change</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Recovery passkey</div>
+                            <div class="setting-description">Shown once at vault setup — save it in your email or notes. It unlocks the vault without the master password; it is never stored anywhere.</div>
+                        </div>
+                        <div>
+                            <input type="password" placeholder="Paste recovery key" id="recoveryKeyInput" style="margin-right: 10px;">
+                            <button class="btn" onclick="unlockWithRecovery()">Unlock with key</button>
                         </div>
                     </div>
                     <div class="setting-item">
@@ -1590,7 +1612,7 @@
                 const email = document.getElementById('recoveryEmail').value.trim();
                 result = await api.vaultInit(password, email);
                 if (result && result.ok && result.secretKey) {
-                    uiAlert('Vault created.\n\nYOUR RECOVERY KEY (save it somewhere safe — it cannot be shown again easily):\n\n' + result.secretKey);
+                    uiAlert('Vault created.\n\nYOUR RECOVERY KEY — shown once, never stored anywhere.\nEmail it to yourself or keep it somewhere safe:\n\n' + result.secretKey);
                 }
             }
 
@@ -1609,6 +1631,48 @@
                 showNotification('Vault unlocked successfully!', 'success');
             } else {
                 uiAlert((result && result.error) || 'Invalid master password');
+            }
+        }
+
+        function setPasswordManager(v) {
+            if (window.browserAPI && window.browserAPI.appSetSetting) {
+                window.browserAPI.appSetSetting('passwordManager', v);
+            }
+        }
+        // Restore the manager choice on load
+        if (window.browserAPI && window.browserAPI.appGetSettings) {
+            window.browserAPI.appGetSettings().then(s => {
+                const sel = document.getElementById('passwordManagerSel');
+                if (sel && s && s.passwordManager) sel.value = s.passwordManager;
+            });
+        }
+
+        // Shared post-unlock UI — same for master password and recovery key
+        async function onVaultUnlocked() {
+            vaultUnlocked = true;
+            document.getElementById('vaultStatus').textContent = 'Unlocked';
+            document.getElementById('vaultStatus').className = 'status-indicator status-connected';
+            document.getElementById('addPasswordBtn').disabled = false;
+            document.getElementById('passwordListGroup').style.display = 'block';
+            document.getElementById('unlockBtn').textContent = 'Lock';
+            document.getElementById('unlockBtn').onclick = lockVault;
+            document.getElementById('masterPasswordInput').value = '';
+            document.getElementById('recoveryKeyInput').value = '';
+            await loadPasswordList();
+            updateVaultStats();
+        }
+
+        async function unlockWithRecovery() {
+            const api = window.browserAPI;
+            const key = document.getElementById('recoveryKeyInput').value.trim();
+            if (!key) { uiAlert('Paste your recovery key'); return; }
+            if (!api || !api.vaultUnlockRecovery) { uiAlert('Vault unavailable'); return; }
+            const r = await api.vaultUnlockRecovery(key);
+            if (r && r.ok) {
+                await onVaultUnlocked();
+                showNotification('Vault unlocked via recovery key', 'success');
+            } else {
+                uiAlert((r && r.error) || 'Invalid recovery key');
             }
         }
 

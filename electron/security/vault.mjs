@@ -41,6 +41,47 @@ export function createVaultApi({ dataDir }) {
   let walletKey = null;
   let walletLockTimer = null;
 
+  // Unlock with the recovery passkey — verifies against the PBKDF2 verifier
+  // then unwraps the real data key. The key itself is never stored.
+  async function unlockWithRecoveryKey(secretKey) {
+    await init();
+    const saltB64 = getKv('salt');
+    const verifier = getKv('secretKeyVerifier');
+    const wrap = getKv('recoveryWrap');
+    if (!saltB64 || !verifier || !wrap) return { ok: false, error: 'Recovery not configured' };
+    const salt = Buffer.from(saltB64, 'base64');
+    const guess = deriveKeyFromPassword(String(secretKey || '').trim(), salt);
+    if (guess.toString('base64') !== verifier) return { ok: false, error: 'Invalid recovery key' };
+    try {
+      const rk = deriveKeyFromPassword('recovery:' + String(secretKey).trim(), salt);
+      const payload = decryptJson(wrap, rk);
+      unlockedKey = Buffer.from(payload.k, 'base64');
+      armVaultLock();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: 'Recovery unwrap failed' };
+    }
+  }
+
+  // One-time migration for vaults that still carry the plaintext key:
+  // convert to verifier+wrap and erase the plaintext. Runs while unlocked
+  // — a locked vault can't be rewrapped, and leaving it untouched is no
+  // worse than the status quo.
+  async function migrateRecoveryStorage() {
+    await init();
+    const plain = getKv('secretKey');
+    const saltB64 = getKv('salt');
+    if (!plain || !saltB64) return { ok: true, migrated: false };
+    if (!unlockedKey) return { ok: false, error: 'Vault locked — migrates on next unlock' };
+    const salt = Buffer.from(saltB64, 'base64');
+    await setKv('secretKeyVerifier', deriveKeyFromPassword(plain, salt).toString('base64'));
+    const rk = deriveKeyFromPassword('recovery:' + plain, salt);
+    await setKv('recoveryWrap', encryptJson({ k: unlockedKey.toString('base64') }, rk));
+    delete db.data.kv['secretKey'];
+    await db.write();
+    return { ok: true, migrated: true };
+  }
+
   async function init() {
     await db.read();
     db.data ||= { kv: {}, vault_entries: [], wallet_entries: [] };
@@ -69,7 +110,12 @@ export function createVaultApi({ dataDir }) {
       const secretKey = crypto.randomBytes(32).toString('hex');
       await setKv('salt', salt.toString('base64'));
       await setKv('userEmail', userEmail || '');
-      await setKv('secretKey', secretKey);
+      // Recovery (passkey): the secret key itself is never stored — only a
+      // PBKDF2 verifier plus the data key wrapped under a key derived from
+      // it. A stolen vault file can't reveal the key or the vault contents.
+      await setKv('secretKeyVerifier', deriveKeyFromPassword(secretKey, salt).toString('base64'));
+      const rk = deriveKeyFromPassword('recovery:' + secretKey, salt);
+      await setKv('recoveryWrap', encryptJson({ k: key.toString('base64') }, rk));
       const checkCipher = encryptJson({ ok: true }, key);
       await setKv('check', checkCipher);
       unlockedKey = key;
@@ -89,6 +135,7 @@ export function createVaultApi({ dataDir }) {
         if (res && res.ok) {
           unlockedKey = key;
           armVaultLock();
+          migrateRecoveryStorage().catch(() => {});
           return { ok: true };
         }
       } catch (e) {
@@ -143,32 +190,43 @@ export function createVaultApi({ dataDir }) {
     requestPasswordReset: async () => {
       await init();
       const email = getKv('userEmail');
-      const secretKey = getKv('secretKey');
-      if (!email || !secretKey) return { ok: false, error: 'Reset not configured' };
-      return { ok: true, email, secretKey };
+      if (!email || !getKv('secretKeyVerifier')) return { ok: false, error: 'Reset not configured' };
+      return { ok: true, email, configured: true };
     },
+
+    // Unlock with the recovery passkey — the key was shown once at setup;
+    // it is never stored. Unwraps the real vault key.
+    unlockWithRecovery: ({ secretKey }) => unlockWithRecoveryKey(secretKey),
 
     resetWithSecret: async ({ secretKey, newMasterPassword }) => {
       await init();
-      const stored = getKv('secretKey');
-      if (!stored || stored !== secretKey) return { ok: false, error: 'Invalid secret key' };
+      // Verify via unlock — same check, then rotate to the new password.
+      const unlocked = await unlockWithRecoveryKey(secretKey);
+      if (!unlocked.ok) return { ok: false, error: 'Invalid secret key' };
       if (!newMasterPassword || newMasterPassword.length < 10) return { ok: false, error: 'New password too short' };
       const salt = crypto.randomBytes(32);
       const key = deriveKeyFromPassword(newMasterPassword, salt);
       await setKv('salt', salt.toString('base64'));
+      // Re-wrap under the new salt so the recovery key keeps working.
+      await setKv('secretKeyVerifier', deriveKeyFromPassword(String(secretKey).trim(), salt).toString('base64'));
+      const rk = deriveKeyFromPassword('recovery:' + String(secretKey).trim(), salt);
+      await setKv('recoveryWrap', encryptJson({ k: key.toString('base64') }, rk));
       const checkCipher = encryptJson({ ok: true }, key);
       await setKv('check', checkCipher);
       unlockedKey = key;
+      armVaultLock();
       return { ok: true };
     },
 
     getRecoveryInfo: async () => {
       await init();
       const email = getKv('userEmail');
-      const secretKey = getKv('secretKey');
-      if (!email || !secretKey) return { ok: false, error: 'No recovery info' };
-      return { ok: true, email, secretKey };
+      if (!email || !getKv('secretKeyVerifier')) return { ok: false, error: 'No recovery info' };
+      // The key itself is not retrievable — it was shown once at setup.
+      return { ok: true, email, configured: true };
     },
+
+    migrateRecoveryStorage,
 
     // --- Card wallet: separate salt/password, masked by default ---
     // Deliberately stricter than the password vault: the full PAN is

@@ -104,6 +104,13 @@ const browserAPI = {
   voteCast: (domain, vote) => ipcRenderer.invoke('vote:cast', { domain, vote }),
   appGetSettings: () => ipcRenderer.invoke('app:get-settings'),
   appActiveUrl: () => ipcRenderer.invoke('app:active-url'),
+  // Save-password prompt: chrome shows the consent bar, decides flow back
+  passwordSaveDecide: (id, action, secret) =>
+    ipcRenderer.invoke('password-save:decide', { id, action, secret }),
+  onPasswordSavePrompt: (cb) =>
+    ipcRenderer.on('password-save-prompt', (_e, d) => cb(d)),
+  vaultUnlockRecovery: (secretKey) =>
+    ipcRenderer.invoke('vault:unlockRecovery', { secretKey }),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
   onFocusUrl: (callback) => ipcRenderer.on('focus-url', () => callback()),
   onSecEvent: (callback) => ipcRenderer.on('sec-event', (e, ev) => callback(ev)),
