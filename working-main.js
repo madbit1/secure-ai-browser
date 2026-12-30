@@ -95,7 +95,12 @@ let appSettings = {
   blockCookies: true, dnsOverHttps: true, autoFill: true,
   // Which password manager handles detected logins: our encrypted vault,
   // a third-party extension (Bitwarden etc. installed by the user), or none.
-  passwordManager: 'builtin'
+  passwordManager: 'builtin',
+  // Default zoom applied to every new tab view (1.0 = 100%). Ctrl+± and
+  // Ctrl+wheel zoom per tab; this is the starting level.
+  pageZoom: 1.0,
+  // Chrome UI density: 'compact' | 'normal' | 'large' — text/button size.
+  uiScale: 'normal'
 };
 
 function loadAppSettings() {
@@ -131,6 +136,20 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
     const v = String(value || '');
     appSettings.passwordManager = ['builtin', 'external', 'off'].includes(v) ? v : 'builtin';
     saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'pageZoom') {
+    appSettings.pageZoom = Math.max(0.3, Math.min(3, Number(value) || 1));
+    saveAppSettings();
+    for (const t of tabs) { try { t.view.webContents.setZoomFactor(appSettings.pageZoom); } catch (e) {} }
+    notifyZoomLevel();
+    return appSettings;
+  }
+  if (key === 'uiScale') {
+    const v = String(value || '');
+    appSettings.uiScale = ['compact', 'normal', 'large'].includes(v) ? v : 'normal';
+    saveAppSettings();
+    try { mainWindow.webContents.send('ui-scale', appSettings.uiScale); } catch (e) {}
     return appSettings;
   }
   appSettings[key] = key === 'vaultAutoLockMin' ? Math.max(1, Number(value) || 10) : !!value;
@@ -283,6 +302,27 @@ ipcMain.on('dt-split-up', () => {
   dtDragFlag(false);
 });
 
+// Tell the chrome the active tab's zoom — drives the reset chip.
+function notifyZoomLevel() {
+  const t = tabs[activeTabIndex];
+  if (!t || !mainWindow || mainWindow.isDestroyed()) return;
+  try { mainWindow.webContents.send('zoom-level', { factor: t.view.webContents.getZoomFactor() }); } catch (e) {}
+}
+
+// Ctrl+wheel comes up from the page preloads (wheel isn't a key event).
+// Chrome-window senders are ignored — UI density is Settings → uiScale.
+ipcMain.handle('zoom:adjust', (e, delta) => {
+  if (!e.sender || e.sender === mainWindow.webContents) return;
+  const z = Math.max(0.3, Math.min(3, e.sender.getZoomFactor() + Number(delta || 0)));
+  e.sender.setZoomFactor(z);
+  const t = tabs[activeTabIndex];
+  if (t && t.view.webContents === e.sender) notifyZoomLevel();
+});
+ipcMain.handle('zoom:reset', () => {
+  const t = tabs[activeTabIndex];
+  if (t) { t.view.webContents.setZoomFactor(appSettings.pageZoom || 1); notifyZoomLevel(); }
+});
+
 function attachInputHandlers(wc) {
   // All devtools render into dtView and dock inside the page area.
   const host = getDtView();
@@ -330,9 +370,18 @@ function attachInputHandlers(wc) {
       const idx = key === '9' ? tabs.length - 1 : Number(key) - 1;
       if (idx < tabs.length) { switchTab(idx); e.preventDefault(); }
     }
-    else if (key === '=' || key === '+') { wc.setZoomFactor(Math.min(3, wc.getZoomFactor() + 0.1)); e.preventDefault(); }
-    else if (key === '-') { wc.setZoomFactor(Math.max(0.3, wc.getZoomFactor() - 0.1)); e.preventDefault(); }
-    else if (key === '0') { wc.setZoomFactor(1); e.preventDefault(); }
+    else if (key === '=' || key === '+') {
+      wc.setZoomFactor(Math.min(3, wc.getZoomFactor() + 0.1)); e.preventDefault();
+      if (tabs[activeTabIndex] && tabs[activeTabIndex].view.webContents === wc) notifyZoomLevel();
+    }
+    else if (key === '-') {
+      wc.setZoomFactor(Math.max(0.3, wc.getZoomFactor() - 0.1)); e.preventDefault();
+      if (tabs[activeTabIndex] && tabs[activeTabIndex].view.webContents === wc) notifyZoomLevel();
+    }
+    else if (key === '0') {
+      wc.setZoomFactor(appSettings.pageZoom || 1); e.preventDefault();
+      if (tabs[activeTabIndex] && tabs[activeTabIndex].view.webContents === wc) notifyZoomLevel();
+    }
   });
 
   wc.on('context-menu', (_e, params) => {
@@ -850,6 +899,7 @@ function createTab(url = '', container = 'default') {
   });
 
   attachInputHandlers(view.webContents);
+  try { view.webContents.setZoomFactor(appSettings.pageZoom || 1); } catch (e) {}
 
   // Handle downloads
   view.webContents.session.on('will-download', (event, item) => {
@@ -1170,6 +1220,7 @@ function switchTab(index) {
 
     updateTabsList();
     mainWindow.webContents.send('url-changed', tabs[index].url);
+    notifyZoomLevel();
   }
 }
 

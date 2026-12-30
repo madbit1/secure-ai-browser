@@ -426,6 +426,14 @@ function initAutofill() {
   }
 }
 
+// Ctrl+wheel page zoom — wheel isn't a key event so before-input-event
+// can't see it; ask main to zoom this webContents.
+window.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  ipcRenderer.invoke('zoom:adjust', e.deltaY < 0 ? 0.1 : -0.1).catch(() => {});
+}, { passive: false });
+
 // Auto-fill obeys Settings → Auto-Fill Passwords — ask main once; default
 // to on if the ask fails.
 ipcRenderer.invoke('app:get-settings').then(s => {

@@ -574,6 +574,25 @@
         }
         #updateRing #updateRingPct { position: absolute; top: 22px; font-size: 11px; font-weight: 600; color: var(--text); }
         #updateRing #updateRingEta { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+
+        /* Update button — matches toolbar, not a banner */
+        #updateBtn { font-size: 12px !important; padding: 3px 9px !important; height: 27px !important; }
+
+        /* Zoom reset chip — only visible when a tab is zoomed off 100% */
+        #zoomChip { font-size: 11px !important; padding: 3px 8px !important; height: 24px !important; color: var(--accent); }
+
+        /* Interface density — Settings → Display → Interface size.
+           Compact tightens, large enlarges; normal inherits defaults. */
+        body[data-uiscale="compact"] #toolbar button { padding: 4px 7px; height: 26px; font-size: 12px; }
+        body[data-uiscale="compact"] #urlInput { padding: 5px 10px; font-size: 12px; }
+        body[data-uiscale="compact"] #toolbar { padding: 5px 10px; gap: 4px; }
+        body[data-uiscale="compact"] .tab { font-size: 11px; padding: 4px 8px; }
+        body[data-uiscale="compact"] .status { font-size: 11px; }
+        body[data-uiscale="large"] #toolbar button { padding: 8px 13px; height: 38px; font-size: 16px; }
+        body[data-uiscale="large"] #urlInput { padding: 9px 16px; font-size: 15px; }
+        body[data-uiscale="large"] #toolbar { padding: 10px 14px; gap: 8px; }
+        body[data-uiscale="large"] .tab { font-size: 14px; padding: 7px 12px; }
+        body[data-uiscale="large"] .status { font-size: 13px; }
     </style>
 </head>
 <body>
@@ -583,6 +602,7 @@
         <button data-tb="reload" onclick="reload()" title="Reload page">↻</button>
         <button data-tb="home" onclick="goHome()" title="Home">🏠</button>
         <input id="urlInput" type="text" placeholder="Search or enter address" onkeypress="handleEnter(event)">
+        <button id="zoomChip" onclick="resetZoom()" title="Page zoom — click to reset" style="display:none;">100%</button>
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
         <button data-tb="go" class="tb-secondary" onclick="navigate()" title="Navigate to address">→<span class="tb-label"> Go</span></button>
         <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+<span class="tb-label"> Tab</span></button>
@@ -758,6 +778,29 @@
                     }
                 });
             }
+        }
+        // --- Page zoom chip + UI density -----------------------------------
+        function resetZoom() {
+            if (window.browserAPI.zoomReset) window.browserAPI.zoomReset();
+        }
+        if (window.browserAPI.onZoomLevel) {
+            window.browserAPI.onZoomLevel(d => {
+                const chip = document.getElementById('zoomChip');
+                if (!chip) return;
+                const pct = Math.round(((d && d.factor) || 1) * 100);
+                chip.textContent = pct + '%';
+                chip.style.display = pct === 100 ? 'none' : '';
+            });
+        }
+        function applyUiScale(v) {
+            document.body.dataset.uiscale = ['compact', 'large'].includes(v) ? v : 'normal';
+            if (typeof reportChromeHeight === 'function') reportChromeHeight();
+        }
+        if (window.browserAPI.onUiScale) window.browserAPI.onUiScale(applyUiScale);
+        if (window.browserAPI.appGetSettings) {
+            window.browserAPI.appGetSettings().then(s => {
+                if (s && s.uiScale) applyUiScale(s.uiScale);
+            }).catch(() => {});
         }
         // --- Save-password consent bar ------------------------------------
         // Detected logins arrive here as a prompt; nothing is written to

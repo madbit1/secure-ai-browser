@@ -112,6 +112,9 @@ const browserAPI = {
   vaultUnlockRecovery: (secretKey) =>
     ipcRenderer.invoke('vault:unlockRecovery', { secretKey }),
   appSetSetting: (key, value) => ipcRenderer.invoke('app:set-setting', { key, value }),
+  zoomReset: () => ipcRenderer.invoke('zoom:reset'),
+  onZoomLevel: (cb) => ipcRenderer.on('zoom-level', (_e, d) => cb(d)),
+  onUiScale: (cb) => ipcRenderer.on('ui-scale', (_e, v) => cb(v)),
   onFocusUrl: (callback) => ipcRenderer.on('focus-url', () => callback()),
   onSecEvent: (callback) => ipcRenderer.on('sec-event', (e, ev) => callback(ev)),
   onTabsUpdated: (callback) => ipcRenderer.on('tabs-updated', (e, tabs) => callback(tabs)),
