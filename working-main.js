@@ -728,11 +728,42 @@ function createWindow() {
   attachInputHandlers(mainWindow.webContents);
 
   // Electron's default Help submenu is EMPTY on Windows — populate it with
-  // the app's real help destinations instead.
+  // the app's real help destinations instead. The stock View menu is also
+  // wrong for a BrowserView app: its zoom/reload/devtools roles target the
+  // chrome window's webContents, not the active tab — so they did nothing.
+  // registerAccelerator:false shows the shortcut hint while the real key
+  // handling stays in attachInputHandlers (before-input-event).
+  const activeViewWc = () => {
+    const t = tabs[activeTabIndex];
+    return t ? t.view.webContents : null;
+  };
+  const zoomActive = (delta) => {
+    const wc = activeViewWc();
+    if (!wc) return;
+    wc.setZoomFactor(delta === 0 ? (appSettings.pageZoom || 1)
+      : Math.max(0.3, Math.min(3, wc.getZoomFactor() + delta)));
+    notifyZoomLevel();
+  };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'fileMenu' },
     { role: 'editMenu' },
-    { role: 'viewMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', registerAccelerator: false,
+          click: () => { const wc = activeViewWc(); if (wc) wc.reload(); } },
+        { label: 'Force Reload', accelerator: 'CmdOrCtrl+Shift+R', registerAccelerator: false,
+          click: () => { const wc = activeViewWc(); if (wc) wc.reloadIgnoringCache(); } },
+        { label: 'Developer Tools', accelerator: 'F12', registerAccelerator: false,
+          click: () => { const wc = activeViewWc(); if (wc) wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' }); } },
+        { type: 'separator' },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', registerAccelerator: false, click: () => zoomActive(0.1) },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', registerAccelerator: false, click: () => zoomActive(-0.1) },
+        { label: 'Reset Zoom', accelerator: 'CmdOrCtrl+0', registerAccelerator: false, click: () => zoomActive(0) },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
     { role: 'windowMenu' },
     {
       label: 'Help',
