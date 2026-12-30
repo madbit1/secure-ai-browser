@@ -30,10 +30,11 @@
 
         * { box-sizing: border-box; }
 
+        html { background: var(--bg); }
+
         body {
             margin: 0;
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-            background: var(--bg);
             color: var(--text);
             min-height: 100vh;
             display: flex;
@@ -42,6 +43,35 @@
             justify-content: center;
             padding: 24px;
         }
+
+        /* Rotating start-page backdrop — pure CSS gradients (zero bytes,
+           zero extra paint beyond a compositor-only opacity crossfade). */
+        #bgStage { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+        .bg-slide {
+            position: absolute; inset: 0;
+            opacity: 0; transition: opacity 1.4s ease;
+            background-size: cover; background-position: center;
+        }
+        .bg-slide.on { opacity: 1; }
+        .bg-slide::after {
+            content: ''; position: absolute; inset: 0;
+            background: linear-gradient(180deg, rgba(0,0,0,.34), rgba(0,0,0,.50));
+        }
+        :root[data-theme="light"] .bg-slide::after {
+            background: linear-gradient(180deg, rgba(255,255,255,.52), rgba(255,255,255,.66));
+        }
+        body > *:not(#bgStage) { position: relative; z-index: 1; }
+        #bgCaption {
+            position: fixed; left: 22px; bottom: 18px; z-index: 2;
+            max-width: min(560px, 80vw);
+            font-size: 12.5px; line-height: 1.5;
+            color: rgba(255,255,255,.92); text-shadow: 0 1px 4px rgba(0,0,0,.6);
+            transition: opacity .8s ease;
+        }
+        :root[data-theme="light"] #bgCaption { color: var(--text); text-shadow: none; }
+        #bgCaption a { color: #9ecbff; }
+        :root[data-theme="light"] #bgCaption a { color: var(--accent); }
+        @media (prefers-reduced-motion: reduce) { .bg-slide { transition: none; } }
 
         .brand { text-align: center; margin-bottom: 30px; }
         .brand .logo { font-size: 44px; }
@@ -252,6 +282,8 @@
     </style>
 </head>
 <body>
+    <div id="bgStage" aria-hidden="true"></div>
+    <div id="bgCaption" aria-hidden="true"></div>
     <div class="brand">
         <div class="logo">🛡️</div>
         <h1>Secure AI Browser</h1>
@@ -364,6 +396,65 @@
     window.addEventListener('storage', (e) => {
         if (e.key === 'browser-theme') applyTheme();
     });
+
+    // --- Rotating start-page backdrop ---
+    // Scenes are pure CSS gradients — no image downloads, no measurable
+    // cost. A donor code puts the user's custom image first and skips the
+    // promo hold; otherwise showcase scenes lead for the promo interval.
+    const BG_SCENES = [
+        { css: 'linear-gradient(135deg,#0a2540 0%,#0d4f8b 55%,#154a7a 100%)',
+          cap: '300,000+ tracker &amp; malware hosts blocked — before a byte of the page loads.' },
+        { css: 'linear-gradient(135deg,#1b1035 0%,#3b1d6e 50%,#241047 100%)',
+          cap: 'AES-256-GCM vault with cryptographic two-factor unlock — keys never leave this device.' },
+        { css: 'linear-gradient(160deg,#07251e 0%,#0b5a44 55%,#083a2e 100%)',
+          cap: 'Optional Tor on every tab — exit verified, kill-switch enforced.' },
+        { css: 'linear-gradient(160deg,#2b0f14 0%,#6e1f2d 55%,#401019 100%)',
+          cap: 'Zero telemetry — not a promise, an architecture.' }
+    ];
+    async function initBackground() {
+        if (!window.browserAPI || !browserAPI.appGetSettings) return;
+        const s = await browserAPI.appGetSettings();
+        const mode = s.homeBgMode || 'showcase';
+        if (mode === 'none') return;
+        const donor = browserAPI.donorStatus ? await browserAPI.donorStatus() : false;
+        const promo = BG_SCENES.map(sc => ({ css: sc.css, cap: sc.cap }));
+        const custom = (mode === 'custom' && s.homeBgCustom)
+            ? [{ image: s.homeBgCustom, cap: '' }] : [];
+        const slides = donor ? [...custom, ...promo] : [...promo, ...custom];
+        if (!slides.length) return;
+
+        const stage = document.getElementById('bgStage');
+        const capEl = document.getElementById('bgCaption');
+        const els = slides.map(sc => {
+            const d = document.createElement('div');
+            d.className = 'bg-slide';
+            if (sc.image) {
+                // Strip CSS-breaking chars — value is validated http(s) already.
+                d.style.backgroundImage = 'url("' + String(sc.image).replace(/["'()\\]/g, '') + '")';
+            } else {
+                d.style.background = sc.css;
+            }
+            stage.appendChild(d);
+            return d;
+        });
+        let i = 0;
+        const show = n => {
+            els[i].classList.remove('on'); i = n; els[i].classList.add('on');
+            capEl.style.opacity = 0;
+            setTimeout(() => {
+                capEl.innerHTML = slides[i].cap
+                    ? slides[i].cap + ' <a href="#" onclick="browserAPI.createTab(\'secure://donate\');return false;">♥ Support the project</a>'
+                    : '';
+                capEl.style.opacity = 1;
+            }, 400);
+        };
+        show(0);
+        const sec = Math.max(15, Number(s.homePromoSec) || 15);
+        if (els.length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setInterval(() => show((i + 1) % els.length), sec * 1000);
+        }
+    }
+    initBackground();
 
     // Support card/tile: dismissible — the entry point stays in
     // Help → Support the Project and Settings afterward.

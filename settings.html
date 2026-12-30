@@ -371,6 +371,47 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Start page background</div>
+                            <div class="setting-description">Rotating showcase scenes behind the new-tab page — pure CSS, zero extra load. Pick "Custom image" to add your own: the showcase still plays first for the promo time below (supporter codes skip it).</div>
+                        </div>
+                        <select id="homeBgModeSel" onchange="appSetSetting('homeBgMode', this.value)"
+                                style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;">
+                            <option value="showcase">Showcase (rotating)</option>
+                            <option value="custom">Custom image</option>
+                            <option value="none">None</option>
+                        </select>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Custom background image</div>
+                            <div class="setting-description">https:// image URL shown on the start page — used when the mode above is "Custom image"</div>
+                        </div>
+                        <input type="text" id="homeBgCustomIn" placeholder="https://example.com/bg.jpg"
+                               onchange="appSetSetting('homeBgCustom', this.value)"
+                               style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;width:240px;">
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Promo display time</div>
+                            <div class="setting-description">Seconds each showcase scene stays before rotating — minimum 15. Also how long the promo leads before your custom image.</div>
+                        </div>
+                        <input type="number" id="homePromoSecIn" min="15" max="3600" step="1" value="15"
+                               onchange="this.value=Math.max(15,this.value||15);appSetSetting('homePromoSec',this.value)"
+                               style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;width:90px;">
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Supporter code</div>
+                            <div class="setting-description">Donation supporters get a code that puts their own background first — no promo hold. <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://donate')">Support the project</a> to get one.<span id="donorStatus" style="font-size:12px;"></span></div>
+                        </div>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <input type="text" id="donorCodeIn" placeholder="SAB-DONOR-XXXXXXXX.…"
+                                   style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;width:250px;font-family:monospace;font-size:12px;">
+                            <button class="btn" onclick="verifyDonor()">Verify</button>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Accent Color</div>
                             <div class="setting-description">Links, highlights, and active indicators</div>
                         </div>
@@ -1094,7 +1135,7 @@
                     <div class="setting-item" style="flex-direction:column;align-items:stretch;">
                         <div class="setting-description" style="line-height:1.7;">
                             <b>Every page is checked before it loads.</b> When you navigate, a fast local check runs
-                            against a 230k+ domain blocklist, threat patterns and suspicious signals — before a single
+                            against a 300,000+ domain blocklist, threat patterns and suspicious signals — before a single
                             byte of the site is downloaded. Risky sites get a warning page; you choose to leave or
                             proceed (and "trust" still gets scanned — it's a preference, not a bypass).<br><br>
 
@@ -1109,6 +1150,31 @@
                             browser). Tor hides your IP but a site's country detection still shows the exit's country —
                             that's proof it's working, not a leak. Keep passwords and card details for sites you
                             recognize; the tools reduce risk, they don't remove it.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group help-topic">
+                    <h3>🔒 Your data — what's collected, where it lives</h3>
+                    <div class="setting-item" style="flex-direction:column;align-items:stretch;">
+                        <div class="setting-description" style="line-height:1.7;">
+                            <b>The browser collects nothing.</b> No telemetry, no analytics, no crash reporting, no
+                            accounts, no ads. There is no server of ours to send data to — everything the browser stores
+                            (settings, favorites, sessions, vault) lives in local files on your machine and uninstalling
+                            removes it all.<br><br>
+                            <b>The complete outbound list:</b> the pages you visit; Tor verification checks (only when
+                            Tor is on); update checks to GitHub Releases; a weekly community-blocklist fetch; your own
+                            optional unlock-alert webhook; and the local backend + optional Ollama AI — both on
+                            127.0.0.1, never off-device. That's all of it — auditable in the open source.<br><br>
+                            <b>Your vault is encrypted at rest.</b> AES-256-GCM under a random data key wrapped by your
+                            master password (LUKS-style multi-slot). With two-factor unlock on, the key is split — no
+                            single credential can open it. Recovery codes are revocable. Full details:
+                            <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://privacy')">Privacy Policy</a>
+                            (bundled, works offline) and the technical whitepaper on GitHub.<br><br>
+                            <b>Data protection concerns to know:</b> nothing we store protects you from malware already
+                            on your computer (a live keylogger can beat any app), and websites you visit have their own
+                            policies — the browser hides your tracks locally and from your network, but a site's own
+                            account system still knows its signed-in user.
                         </div>
                     </div>
                 </div>
@@ -2896,7 +2962,41 @@
                 if (u && s.uiScale) u.value = s.uiScale;
                 const h = document.getElementById('hwAccelSel');
                 if (h) h.value = s.hardwareAccel === false ? 'off' : 'on';
+                const bm = document.getElementById('homeBgModeSel');
+                if (bm) bm.value = s.homeBgMode || 'showcase';
+                const bc = document.getElementById('homeBgCustomIn');
+                if (bc) bc.value = s.homeBgCustom || '';
+                const ps = document.getElementById('homePromoSecIn');
+                if (ps) ps.value = s.homePromoSec || 15;
+                const dc = document.getElementById('donorCodeIn');
+                if (dc) dc.value = s.donorCode || '';
+                refreshDonorBadge();
             });
+        }
+
+        // Small passthrough for simple key→value appearance settings.
+        function appSetSetting(key, v) {
+            if (window.browserAPI && window.browserAPI.appSetSetting) {
+                window.browserAPI.appSetSetting(key, v);
+            }
+        }
+        // Supporter code — verified in the main process against an
+        // embedded ed25519 public key (offline; honor-system perk).
+        async function verifyDonor() {
+            const el = document.getElementById('donorCodeIn');
+            if (window.browserAPI && browserAPI.appSetSetting) {
+                await browserAPI.appSetSetting('donorCode', el.value);
+            }
+            refreshDonorBadge();
+        }
+        async function refreshDonorBadge() {
+            const badge = document.getElementById('donorStatus');
+            if (!badge || !window.browserAPI || !browserAPI.donorStatus) return;
+            const ok = await browserAPI.donorStatus();
+            const has = (document.getElementById('donorCodeIn').value || '').trim();
+            badge.textContent = ok ? ' ♥ Supporter — promo skipped, thank you!'
+                : has ? ' (code not valid)' : '';
+            badge.style.color = ok ? 'var(--success)' : 'var(--text-dim)';
         }
 
         // --- Appearance: theme, colors, background ---

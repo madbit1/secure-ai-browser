@@ -13,3 +13,6 @@ __pycache__/
 *.pyc
 .electron-test/
 backend/votes.json
+
+# Donor-code signing key — never commit
+donor-private-key.txt

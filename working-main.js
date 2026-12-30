@@ -125,8 +125,30 @@ let appSettings = {
   vaultAlertWebhook: '',
   // GPU rendering — read pre-ready from the file (see appendSwitch block).
   // false = software/CPU rasterization for broken drivers.
-  hardwareAccel: true
+  hardwareAccel: true,
+  // Start-page background: 'showcase' rotates our built-in scenes,
+  // 'custom' adds the user's image (promo scenes play first for
+  // homePromoSec unless a valid donor code is stored), 'none' is plain.
+  homeBgMode: 'showcase', homeBgCustom: '', homePromoSec: 15,
+  // Donor unlock code (SAB-DONOR-XXXXXXXX.<ed25519 sig>) — verified
+  // offline against the public key in donorCodeValid; skips promo.
+  donorCode: ''
 };
+
+// Donor code check — ed25519 signature over the "SAB-DONOR-XXXXXXXX" id.
+// Public key only; the signing key stays with the maintainer (it's an
+// honor-system perk in an open-source app, not DRM).
+const DONOR_PUB_KEY = crypto.createPublicKey({
+  key: Buffer.from('MCowBQYDK2VwAyEAk49UESa/l6z7teokWKjZOIfs5Wev6spNKma8VQYr/Fw=', 'base64'),
+  format: 'der', type: 'spki'
+});
+function donorCodeValid(code) {
+  try {
+    const m = /^(SAB-DONOR-[0-9A-F]{8})\.([A-Za-z0-9_-]{60,})$/.exec(String(code || '').trim());
+    return !!m && crypto.verify(null, Buffer.from(m[1]), DONOR_PUB_KEY, Buffer.from(m[2], 'base64url'));
+  } catch (e) { return false; }
+}
+ipcMain.handle('donor:status', () => donorCodeValid(appSettings.donorCode));
 
 // Vault unlock alerts — fire-and-forget POST to the configured webhook.
 // Payload is deliberately minimal: event + outcome only, NEVER secrets.
@@ -201,6 +223,28 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   if (key === 'vaultAlertWebhook') {
     const v = String(value || '').trim();
     appSettings.vaultAlertWebhook = /^https?:\/\//i.test(v) ? v : '';
+    saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'homeBgMode') {
+    appSettings.homeBgMode = ['showcase', 'custom', 'none'].includes(value) ? value : 'showcase';
+    saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'homeBgCustom') {
+    const v = String(value || '').trim();
+    appSettings.homeBgCustom = (/^https?:\/\//i.test(v) || v === '') ? v : appSettings.homeBgCustom;
+    saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'homePromoSec') {
+    // Promo display time on the start page — user-tunable, never <15s.
+    appSettings.homePromoSec = Math.max(15, Math.min(3600, Number(value) || 15));
+    saveAppSettings();
+    return appSettings;
+  }
+  if (key === 'donorCode') {
+    appSettings.donorCode = String(value || '').trim().slice(0, 200);
     saveAppSettings();
     return appSettings;
   }
