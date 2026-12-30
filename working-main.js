@@ -1000,6 +1000,21 @@ function createTab(url = '', container = 'default') {
     view.webContents.loadURL(url);
   }
   
+  // Slim scrollbars on external pages too — the app's chrome and internal
+  // pages already ship their own; this keeps websites consistent.
+  view.webContents.on('dom-ready', () => {
+    const u = view.webContents.getURL();
+    if (!/^https?:/i.test(u)) return;
+    view.webContents.insertCSS(`
+      * { scrollbar-width: thin !important; scrollbar-color: rgba(128,128,128,.55) transparent !important; }
+      ::-webkit-scrollbar { width: 8px !important; height: 8px !important; }
+      ::-webkit-scrollbar-track { background: transparent !important; }
+      ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.55) !important; border-radius: 4px !important; border: 2px solid transparent !important; background-clip: padding-box !important; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.8) !important; }
+      ::-webkit-scrollbar-corner { background: transparent !important; }
+    `).catch(() => {});
+  });
+
   // Find-in-page results → the chrome's find bar (only for the visible tab)
   view.webContents.on('found-in-page', (_e, r) => {
     const t = tabs.find(x => x.view === view);
