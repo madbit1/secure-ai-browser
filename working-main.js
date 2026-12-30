@@ -92,21 +92,33 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
 const dtSnapped = new Map(); // devtools BrowserWindow -> browser bounds before shrink
 function snapDevToolsWindow(win) {
   win.setParentWindow(mainWindow);
-  const mb = mainWindow.getBounds();
-  const wa = screen.getDisplayMatching(mb).workArea;
-  const rightSpace = wa.x + wa.width - (mb.x + mb.width);
-  let preShrink = null;
-  if (rightSpace >= 420) {
-    win.setBounds({ x: mb.x + mb.width, y: mb.y, width: rightSpace, height: mb.height });
-  } else {
-    // No room beside the browser — take ~40% of its width so it reads as docked
-    const dw = Math.max(420, Math.floor(mb.width * 0.4));
-    if (mb.width - dw < 500) return; // browser too small to split — float instead
-    preShrink = { ...mb };
-    mainWindow.setBounds({ x: mb.x, y: mb.y, width: mb.width - dw, height: mb.height });
-    win.setBounds({ x: mb.x + mb.width - dw, y: mb.y, width: dw, height: mb.height });
-  }
-  dtSnapped.set(win, preShrink);
+  const apply = () => {
+    if (win.isDestroyed() || !mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMaximized()) {
+      // setBounds is a no-op while maximized — restore first, then retry
+      mainWindow.unmaximize();
+      setTimeout(apply, 250);
+      return;
+    }
+    const mb = mainWindow.getBounds();
+    const wa = screen.getDisplayMatching(mb).workArea;
+    const rightSpace = wa.x + wa.width - (mb.x + mb.width);
+    if (rightSpace >= 420) {
+      dtSnapped.set(win, null);
+      win.setBounds({ x: mb.x + mb.width, y: mb.y, width: rightSpace, height: mb.height });
+    } else {
+      // No room beside the browser — take ~40% of its width so it reads as docked
+      const dw = Math.max(420, Math.floor(mb.width * 0.4));
+      if (mb.width - dw < 500) return; // browser too small to split — float instead
+      if (!dtSnapped.has(win)) dtSnapped.set(win, { ...mb });
+      mainWindow.setBounds({ x: mb.x, y: mb.y, width: mb.width - dw, height: mb.height });
+      win.setBounds({ x: mb.x + mb.width - dw, y: mb.y, width: dw, height: mb.height });
+    }
+  };
+  apply();
+  // Chromium re-applies the devtools window's remembered bounds AFTER the
+  // opened event — re-assert ours once it has settled.
+  setTimeout(apply, 400);
   win.on('closed', () => {
     const restore = dtSnapped.get(win);
     dtSnapped.delete(win);
@@ -116,7 +128,7 @@ function snapDevToolsWindow(win) {
   });
 }
 function resnapDevToolsWindows() {
-  if (!dtSnapped.size || !mainWindow) return;
+  if (!dtSnapped.size || !mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized()) return;
   const mb = mainWindow.getBounds();
   const wa = screen.getDisplayMatching(mb).workArea;
   for (const win of dtSnapped.keys()) {
