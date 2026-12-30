@@ -102,24 +102,32 @@ function getDtView() {
 function dtDocked() {
   return !!(dtView && dtAttached && !dtAttached.isDestroyed());
 }
+// A maximized window's content bounds include the off-screen frame bleed —
+// clip to the work area so the dock's bottom edge doesn't drop past the
+// visible area. Unmaximized windows inside the work area are unaffected.
+function visibleContentSize() {
+  const cb = mainWindow.getContentBounds();
+  if (!mainWindow.isMaximized()) return { w: cb.width, h: cb.height };
+  const wa = screen.getDisplayMatching(cb).workArea;
+  return {
+    w: Math.min(cb.width, wa.x + wa.width - cb.x),
+    h: Math.min(cb.height, wa.y + wa.height - cb.y)
+  };
+}
 function dtDockWidth() {
-  const w = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getContentBounds().width : 0;
+  const w = mainWindow && !mainWindow.isDestroyed() ? visibleContentSize().w : 0;
   return Math.min(DT_DOCK_W, Math.max(260, Math.floor(w * 0.45)), Math.floor(w * 0.6));
 }
 // Position the devtools view over the right of the page area (below the
 // chrome) and shrink the active view to fit beside it — a real dock.
 function dockDevTools() {
   if (!dtView || !mainWindow || mainWindow.isDestroyed()) return;
-  const cb = mainWindow.getContentBounds();
+  const { w, h } = visibleContentSize();
   const top = chromeHeightPx + chromeSheetHeight;
+  const dw = dtDockWidth();
   mainWindow.addBrowserView(dtView);
+  dtView.setBounds({ x: w - dw, y: top, width: dw, height: Math.max(0, h - top) });
   mainWindow.setTopBrowserView(dtView); // stay above the page views
-  dtView.setBounds({
-    x: cb.width - dtDockWidth(),
-    y: top,
-    width: dtDockWidth(),
-    height: Math.max(0, cb.height - top)
-  });
   layoutActiveView();
 }
 function undockDevTools() {
@@ -522,6 +530,9 @@ function createWindow() {
     if (!chromeOverlay) layoutActiveView();
     if (dtDocked()) dockDevTools();
   });
+  const redock = () => { if (dtDocked()) dockDevTools(); };
+  mainWindow.on('maximize', redock);
+  mainWindow.on('unmaximize', redock);
   
   // Create first tab after window loads — restore the previous session
   mainWindow.webContents.once('did-finish-load', () => {
@@ -543,10 +554,13 @@ function layoutActiveView() {
     const bounds = mainWindow.getContentBounds();
     const y = chromeHeightPx + chromeSheetHeight;
     const dockedW = dtDocked() ? dtDockWidth() : 0; // devtools view takes the right slice
+    // While docked, match the devtools view's visible-width basis so the
+    // page's right edge meets the dock's left edge exactly (even maximized)
+    const baseW = dockedW ? visibleContentSize().w : bounds.width;
     tabs[activeTabIndex].view.setBounds({
       x: 0,
       y,
-      width: Math.max(0, bounds.width - dockedW),
+      width: Math.max(0, baseW - dockedW),
       height: Math.max(0, bounds.height - y)
     });
     // Tab switches re-add page views above the devtools view — keep it on top
