@@ -1,5 +1,8 @@
 node_modules/
-dist/
+dist/*
+!dist/*.exe
+!dist/*.yml
+!dist/*.blockmap
 backend/.venv/
 backend/tor/
 backend/tor-data/
