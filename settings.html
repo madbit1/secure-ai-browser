@@ -2572,6 +2572,64 @@
             showNotification('CSV exported — import it into your password manager, then delete the file (it is plain text).', 'success');
         }
 
+        // RFC4180 CSV row splitter — quoted fields may contain commas,
+        // quotes (doubled) and newlines.
+        function parseCsvRows(text) {
+            const rows = [];
+            let field = '', row = [], inQ = false;
+            for (let i = 0; i < text.length; i++) {
+                const c = text[i];
+                if (inQ) {
+                    if (c === '"') {
+                        if (text[i + 1] === '"') { field += '"'; i++; }
+                        else inQ = false;
+                    } else field += c;
+                } else if (c === '"') inQ = true;
+                else if (c === ',') { row.push(field); field = ''; }
+                else if (c === '\n' || c === '\r') {
+                    if (c === '\r' && text[i + 1] === '\n') i++;
+                    row.push(field); field = '';
+                    if (row.length > 1 || row[0] !== '') rows.push(row);
+                    row = [];
+                } else field += c;
+            }
+            if (field !== '' || row.length) { row.push(field); rows.push(row); }
+            return rows;
+        }
+
+        // Map a CSV header row to our fields — covers KeePassXC
+        // (Group,Title,Username,Password,URL,Notes), Chrome/Edge
+        // (name,url,username,password), Firefox (url,username,password,
+        // httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,
+        // timePasswordChanged) and Bitwarden exports.
+        function csvToEntries(text) {
+            const rows = parseCsvRows(text);
+            if (rows.length < 2) return [];
+            const header = rows[0].map(h => h.trim().toLowerCase());
+            const col = (...names) => {
+                for (const n of names) {
+                    const i = header.indexOf(n);
+                    if (i >= 0) return i;
+                }
+                return -1;
+            };
+            const ci = {
+                title: col('title', 'name'),
+                url: col('url', 'website', 'login_uri', 'origin_url', 'formactionorigin'),
+                username: col('username', 'login_username', 'user', 'login', 'email'),
+                password: col('password', 'login_password', 'pass'),
+                notes: col('notes', 'note', 'fields', 'comments')
+            };
+            if (ci.username < 0 && ci.password < 0) return [];
+            return rows.slice(1).map(r => ({
+                title: r[ci.title] || (ci.url >= 0 ? (r[ci.url] || '').replace(/^https?:\/\//, '').split('/')[0] : '') || 'Untitled',
+                url: ci.url >= 0 ? r[ci.url] || '' : '',
+                username: ci.username >= 0 ? r[ci.username] || '' : '',
+                password: ci.password >= 0 ? r[ci.password] || '' : '',
+                notes: ci.notes >= 0 ? r[ci.notes] || '' : ''
+            })).filter(e => e.username || e.password);
+        }
+
         function importVault() {
             if (!vaultUnlocked) {
                 uiAlert('Please unlock vault first');
@@ -2584,32 +2642,52 @@
             }
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = '.json';
+            input.accept = '.json,.csv';
             input.onchange = (e) => {
                 const file = e.target.files[0];
                 if (file) {
                     const reader = new FileReader();
                     reader.onload = async (e) => {
                         try {
-                            const data = JSON.parse(e.target.result);
-                            if (data.passwords && Array.isArray(data.passwords)) {
-                                for (const entry of data.passwords) {
-                                    await api.vaultAdd({
+                            const text = String(e.target.result || '');
+                            let entries = [];
+                            if (/^\s*\{/.test(text)) {
+                                const data = JSON.parse(text);
+                                if (data.passwords && Array.isArray(data.passwords)) {
+                                    entries = data.passwords.map(entry => ({
                                         title: entry.title || 'Untitled',
                                         url: entry.url || '',
                                         username: entry.username || '',
                                         password: entry.password || '',
                                         created: entry.created || new Date().toISOString()
-                                    });
+                                    }));
+                                } else {
+                                    uiAlert('Invalid vault file format');
+                                    return;
                                 }
-                                await loadPasswordList();
-                                updateVaultStats();
-                                showNotification('Vault imported successfully!', 'success');
                             } else {
-                                uiAlert('Invalid vault file format');
+                                entries = csvToEntries(text);
+                                if (!entries.length) {
+                                    uiAlert('No logins found — expected a header row like KeePassXC (Title,Username,Password,URL) or Chrome (name,url,username,password)');
+                                    return;
+                                }
                             }
+                            // Skip exact duplicates (same url+username already in vault)
+                            const existing = (await api.vaultList?.()).items || [];
+                            const seen = new Set(existing.map(x => `${(x.url || '').toLowerCase()}|${x.username || ''}`));
+                            let added = 0, skipped = 0;
+                            for (const entry of entries) {
+                                const key = `${(entry.url || '').toLowerCase()}|${entry.username || ''}`;
+                                if (seen.has(key)) { skipped++; continue; }
+                                seen.add(key);
+                                const r = await api.vaultAdd({ ...entry, created: entry.created || new Date().toISOString() });
+                                if (r && r.ok !== false) added++;
+                            }
+                            await loadPasswordList();
+                            updateVaultStats();
+                            showNotification(`Imported ${added} login${added === 1 ? '' : 's'}${skipped ? ` (${skipped} duplicates skipped)` : ''}`, 'success');
                         } catch (err) {
-                            uiAlert('Error reading vault file');
+                            uiAlert('Error reading vault file: ' + err.message);
                         }
                     };
                     reader.readAsText(file);
