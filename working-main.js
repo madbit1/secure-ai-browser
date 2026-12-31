@@ -147,6 +147,12 @@ try {
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
     app.commandLine.appendSwitch('enable-gpu-rasterization');
   }
+  // Forced dark mode (opt-in): Chromium's auto-dark inverts page colors
+  // whenever the preferred color scheme is dark — it follows themeMode,
+  // so 'system'/light stays untouched. Blink feature = restart only.
+  if (early.forceDarkMode) {
+    app.commandLine.appendSwitch('enable-blink-features', 'WebContentsForceDark');
+  }
 } catch (e) {
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
   app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -208,7 +214,11 @@ let appSettings = {
   // 'light' | 'dark' | 'system' — persisted here (not just chrome
   // localStorage) so nativeTheme.themeSource applies BEFORE any page
   // loads at startup, and survives a Clear Site Data wipe of localStorage.
-  themeMode: 'system'
+  themeMode: 'system',
+  // Chromium auto-dark — inverts page colors on sites without a dark
+  // theme whenever the color scheme resolves dark. Blink flag, needs
+  // a restart to apply. Opt-in: already-dark sites can look odd.
+  forceDarkMode: false
 };
 
 // Donor code check — ed25519 signature over the "SAB-DONOR-XXXXXXXX" id.

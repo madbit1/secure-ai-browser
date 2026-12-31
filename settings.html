@@ -336,6 +336,13 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Force dark mode on websites</div>
+                            <div class="setting-description">Chromium auto-dark — inverts pages that don't have a dark theme, whenever the theme resolves dark. Takes effect on restart; already-dark sites may look odd.</div>
+                        </div>
+                        <div class="toggle" id="togForceDark" onclick="toggleAppFeature(this, 'forceDarkMode')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Default page zoom</div>
                             <div class="setting-description">Starting zoom for every page. Ctrl+± or Ctrl+scroll zoom per tab; click the zoom % chip in the address bar to reset.</div>
                         </div>
@@ -3652,15 +3659,16 @@
                 await window.browserAPI.appSetSetting(key, on);
             }
             showNotification(
-                { devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages' }[key] +
-                (on ? ' enabled' : ' disabled'), 'info');
+                ({ devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages', forceDarkMode: 'Force dark websites' }[key] || key) +
+                (on ? ' enabled' : ' disabled') +
+                (key === 'forceDarkMode' ? ' — applies on restart' : ''), 'info');
         }
 
         async function loadAppFeatures() {
             const api = window.browserAPI;
             if (!api || !api.appGetSettings) return;
             const s = await api.appGetSettings();
-            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings' };
+            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings', forceDarkMode: 'togForceDark' };
             for (const [key, id] of Object.entries(map)) {
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('active', !!s[key]);
