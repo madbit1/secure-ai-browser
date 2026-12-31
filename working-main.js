@@ -3447,6 +3447,11 @@ async function aiClassifySite(url, contentSample) {
     'phishing, scam, malware-distributing, or otherwise dangerous. Reply with ' +
     'ONLY a JSON object: {"safe": true|false, "risk": 0-100, "category": ' +
     '"phishing|malware|scam|spam|benign", "reason": "one short sentence"}.\n' +
+    'LOWER risk cues: maintenance/notice pages pointing to sibling domains of ' +
+    'the same organisation, payment redirects between government or bank ' +
+    'domains, captive-portal and region notices.\n' +
+    'HIGHER risk cues: urgency pressure, credential requests, lookalike/' +
+    'misspelled domains, money promises, unexpected downloads.\n' +
     `URL: ${url}\nPage sample:\n${String(contentSample || '').slice(0, 2500)}`;
   try {
     const res = await axios.post(`${OLLAMA_URL}/api/generate`, {
@@ -3509,7 +3514,16 @@ async function aiEnrichScan(url, webContents) {
           const leave = document.createElement('button');
           leave.textContent = '← Leave';
           leave.style.cssText = 'margin-left:10px;padding:4px 12px;cursor:pointer;';
-          leave.addEventListener('click', () => history.back());
+          leave.addEventListener('click', () => {
+            try { console.log('@@sab-leave@@${encodeURIComponent(url)}'); } catch (e) {}
+          });
+          const trust = document.createElement('button');
+          trust.textContent = 'Trust site';
+          trust.style.cssText = 'margin-left:6px;padding:4px 12px;cursor:pointer;';
+          trust.addEventListener('click', () => {
+            w.remove();
+            try { console.log('@@sab-trust@@${encodeURIComponent(url)}'); } catch (e) {}
+          });
           const dis = document.createElement('button');
           dis.textContent = 'Dismiss';
           dis.style.cssText = 'margin-left:6px;padding:4px 12px;cursor:pointer;';
@@ -3518,6 +3532,7 @@ async function aiEnrichScan(url, webContents) {
             try { console.log('@@sab-warn-dismiss@@'); } catch (e) {}
           });
           w.appendChild(leave);
+          w.appendChild(trust);
           w.appendChild(dis);
           document.documentElement.appendChild(w);
         }`);
@@ -4095,8 +4110,12 @@ async function scanWebsiteForThreats(url, webContents) {
     mainWindow.webContents.send('threat-analysis', analysis);
 
     // Local AI enrichment — runs detached so navigation isn't delayed.
-    // It can escalate a clean heuristic verdict to a warning, never the reverse.
-    if (!analysis.blocked) aiEnrichScan(url, webContents);
+    // It can escalate a clean heuristic verdict to a warning, never the
+    // reverse. Trusted/dismissed hosts are exempt — same rule the block
+    // path above already applies.
+    if (!analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost)) {
+      aiEnrichScan(url, webContents);
+    }
 
   } catch (error) {
     console.error('Real-time scan error:', error);
