@@ -4025,7 +4025,8 @@ function hardenSession(ses) {
   const CHALLENGE_SUFFIXES = [
     'px-cloud.net', 'px-cdn.net', 'px-client.net', 'perimeterx.net',
     'humansecurity.com', 'hcaptcha.com', 'arkoselabs.com', 'funcaptcha.com',
-    'geetest.com', 'geetest.org', 'datadome.co', 'challenges.cloudflare.com'
+    'geetest.com', 'geetest.org', 'datadome.co', 'challenges.cloudflare.com',
+    'sucuri.net', 'sucuridomain.com'
   ];
 
   // Third-party test for cookie blocking: compare the registrable part of
