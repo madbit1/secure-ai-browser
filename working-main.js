@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor, Menu, MenuItem, screen } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, session, dialog, shell, nativeTheme, powerMonitor, Menu, MenuItem, screen, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -313,9 +313,13 @@ let appSettings = {
   passwordManager: 'builtin',
   // When the OS hands us a link (default-browser launch / second-instance
   // handoff), ask which browser should take it — escape hatch when this
-  // browser has trouble with a site. 'Always open here' in the prompt
+  // browser has trouble with a site. 'Always here' in the prompt
   // turns this off.
   linkPrompt: true,
+  // Remember an unlocked vault across restarts — the data key is wrapped
+  // by the OS keystore (safeStorage/DPAPI). Opt-in: it trades the vault's
+  // offline-theft protection for convenience, and is refused under 2FA.
+  vaultStayUnlocked: false,
   // Default zoom applied to every new tab view (1.0 = 100%). Ctrl+± and
   // Ctrl+wheel zoom per tab; this is the starting level.
   pageZoom: 1.0,
@@ -470,6 +474,11 @@ ipcMain.handle('app:set-setting', async (_e, { key, value }) => {
   }
   appSettings[key] = key === 'vaultAutoLockMin' ? Math.max(1, Number(value) || 10) : !!value;
   saveAppSettings();
+  if (key === 'vaultStayUnlocked') {
+    // Off → drop the remembered key immediately; on → persist right away
+    // if the vault happens to be unlocked already.
+    appSettings.vaultStayUnlocked ? maybePersistVaultAutoUnlock() : clearVaultAutoUnlock();
+  }
   if (key === 'vaultAutoLockMin') {
     (await getVault()).setAutoLockMinutes(appSettings.vaultAutoLockMin);
   }
@@ -1311,6 +1320,7 @@ function createWindow() {
   mainWindow.webContents.once('did-finish-load', () => {
     chromeReady = true;
     restoreSession();
+    tryVaultAutoUnlock();
     if (pendingExternalUrl) {
       const u = pendingExternalUrl;
       pendingExternalUrl = '';
@@ -2721,11 +2731,52 @@ async function getVault() {
   return vaultApi;
 }
 
+// ---- Remembered unlock ---------------------------------------------------
+// "Stay unlocked on this device" (Settings → Vault): the raw data key is
+// wrapped by the OS keystore (safeStorage — DPAPI on Windows) and re-fed on
+// next boot. Opt-in only; refused under two-factor unlock (exportDataKey /
+// unlockWithDataKey enforce that inside the vault module).
+const vaultAutoPath = () => path.join(app.getPath('userData'), 'vault', 'autounlock.bin');
+function clearVaultAutoUnlock() {
+  try { fs.unlinkSync(vaultAutoPath()); } catch (e) {}
+}
+// Called after every successful unlock — persists the remembered-unlock
+// blob when the setting is on, removes it when off.
+async function maybePersistVaultAutoUnlock() {
+  try {
+    if (!appSettings.vaultStayUnlocked || !safeStorage.isEncryptionAvailable()) {
+      clearVaultAutoUnlock();
+      return;
+    }
+    const r = await (await getVault()).exportDataKey();
+    if (!r.ok) { clearVaultAutoUnlock(); return; } // e.g. two-factor on
+    fs.writeFileSync(vaultAutoPath(), safeStorage.encryptString(r.dataKey));
+  } catch (e) { clearVaultAutoUnlock(); }
+}
+// Boot-time restore: feed the wrapped key back once the chrome is up.
+async function tryVaultAutoUnlock() {
+  try {
+    if (!appSettings.vaultStayUnlocked || !safeStorage.isEncryptionAvailable()) return;
+    const blob = fs.readFileSync(vaultAutoPath());
+    const r = await (await getVault()).unlockWithDataKey({ dataKey: safeStorage.decryptString(blob) });
+    if (r.ok) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('sec-event', {
+          message: '🔓 Vault unlocked — remembered on this device', type: 'success'
+        });
+      }
+    } else {
+      clearVaultAutoUnlock(); // password changed / 2FA on / blob stale
+    }
+  } catch (e) { /* no blob or undecryptable — stay locked */ }
+}
+
 // Unlock-affecting calls route through this so every attempt — good or bad —
 // hits the alert webhook exactly once.
 async function vaultUnlockCall(event, fn) {
   const r = await fn();
   vaultAlert(event, !!(r && r.ok));
+  if (r && r.ok) await maybePersistVaultAutoUnlock();
   return r;
 }
 
@@ -2733,8 +2784,12 @@ ipcMain.handle('vault:init', async (_e, { masterPassword, email }) =>
   vaultUnlockCall('init+unlock', async () => (await getVault()).initializeVault({ masterPassword, userEmail: email })));
 ipcMain.handle('vault:unlock', async (_e, { masterPassword }) =>
   vaultUnlockCall('unlock', async () => (await getVault()).unlockVault({ masterPassword })));
-ipcMain.handle('vault:lock', async () => (await getVault()).lock());
+ipcMain.handle('vault:lock', async () => {
+  clearVaultAutoUnlock(); // explicit lock = remember locked next boot
+  return (await getVault()).lock();
+});
 ipcMain.handle('vault:resetVault', async () => {
+  clearVaultAutoUnlock();
   const r = await (await getVault()).resetVault();
   vaultAlert('reset-vault', !!(r && r.ok));
   return r;
@@ -2891,6 +2946,7 @@ ipcMain.handle('password-save:decide', async (_e, { id, action, secret }) => {
       }
     }
     if (!r.ok) return { ok: false, error: r.error || 'Unlock failed' };
+    await maybePersistVaultAutoUnlock();
   }
 
   if (p.existingId) await vault.deleteEntry(p.existingId);

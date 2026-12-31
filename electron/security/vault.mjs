@@ -307,6 +307,47 @@ export function createVaultApi({ dataDir }) {
     // it is never stored. Unwraps the real vault key.
     unlockWithRecovery: ({ secretKey }) => unlockWithRecoveryKey(secretKey),
 
+    // ---- Remembered unlock (DPAPI/keystore-wrapped data key) --------------
+    // "Stay unlocked on this device": the OS keystore (safeStorage) wraps
+    // the raw data key; on next boot the app unwraps and feeds it back via
+    // unlockWithDataKey. Refused under two-factor — a remembered key would
+    // bypass the second credential that 2FA exists to require.
+    exportDataKey: async () => {
+      await init();
+      if (!unlockedKey) return { ok: false, error: 'Vault locked' };
+      if (getKv('twoFactor')) return { ok: false, error: 'Not available with two-factor unlock' };
+      return { ok: true, dataKey: unlockedKey.toString('base64') };
+    },
+    unlockWithDataKey: async ({ dataKey }) => {
+      await init();
+      if (!getKv('salt')) return { ok: false, error: 'Vault not initialized' };
+      if (getKv('twoFactor')) {
+        return { ok: false, error: 'Two-factor unlock enabled — master password plus a second credential required', requiresSecondFactor: true };
+      }
+      let key;
+      try { key = Buffer.from(String(dataKey || ''), 'base64'); } catch (e) { key = null; }
+      if (!key || !key.length) return { ok: false, error: 'Invalid key' };
+      try {
+        // Validate: masterWrap holds the data key under itself, so a wrong
+        // key fails its GCM tag or round-trips to a different value.
+        if (getKv('masterWrap')) {
+          const payload = decryptJson(getKv('masterWrap'), key);
+          if (!Buffer.from(payload.k, 'base64').equals(key)) throw new Error('bad');
+        } else if (getKv('check')) {
+          const res = decryptJson(getKv('check'), key);
+          if (!(res && res.ok)) throw new Error('bad');
+        } else {
+          return { ok: false, error: 'Vault not initialized' };
+        }
+        unlockedKey = key;
+        armVaultLock();
+        await migrateRecoveryStorage().catch(() => {});
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: 'Stored key no longer valid' };
+      }
+    },
+
     resetWithSecret: async ({ secretKey, newMasterPassword }) => {
       await init();
       if (getKv('twoFactor')) {

@@ -911,6 +911,13 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Stay unlocked on this device</div>
+                            <div class="setting-description">Remembers an unlocked vault across restarts using Windows account protection (DPAPI — the same mechanism Chrome uses for its password store). <b>Trade-off:</b> anything running under your Windows login can unwrap it — keep it off if that matters to you. Not used while two-factor unlock is on. Locking the vault manually clears the memory.</div>
+                        </div>
+                        <div class="toggle" id="togVaultStay" onclick="toggleAppFeature(this, 'vaultStayUnlocked')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Quick Add Password</div>
                             <div class="setting-description">Add a new password entry</div>
                         </div>
@@ -1411,6 +1418,10 @@
                             manager is chosen.<br>
                             <b>Auto-lock:</b> the vault locks after inactivity (default 10 min — Security → Private Data).
                             The card wallet always locks 3 min after unlock.<br>
+                            <b>Stay unlocked (optional):</b> Password Vault → Stay unlocked on this device —
+                            remembers an unlocked vault across restarts via Windows DPAPI. Off by default: anyone
+                            or anything running under your Windows login could then unwrap it. Disabled under
+                            two-factor; locking manually clears it.<br>
                             <b>Card wallet:</b> Settings → Card Wallet — separate password, masked by default, every reveal
                             re-asks the password. Autofill badges on card forms only exist during the 3-min window.<br>
                             <b>Passkeys:</b> supported — sign-in sites prompt through Windows Hello and the passkey lives
@@ -3854,7 +3865,7 @@
                 await window.browserAPI.appSetSetting(key, on);
             }
             showNotification(
-                ({ devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages', forceDarkMode: 'Force dark websites', linkPrompt: 'Link switcher' }[key] || key) +
+                ({ devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages', forceDarkMode: 'Force dark websites', linkPrompt: 'Link switcher', vaultStayUnlocked: 'Stay unlocked' }[key] || key) +
                 (on ? ' enabled' : ' disabled') +
                 (key === 'forceDarkMode' ? ' — applies on restart' : ''), 'info');
         }
@@ -3863,7 +3874,7 @@
             const api = window.browserAPI;
             if (!api || !api.appGetSettings) return;
             const s = await api.appGetSettings();
-            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings', forceDarkMode: 'togForceDark', linkPrompt: 'togLinkPrompt' };
+            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings', forceDarkMode: 'togForceDark', linkPrompt: 'togLinkPrompt', vaultStayUnlocked: 'togVaultStay' };
             for (const [key, id] of Object.entries(map)) {
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('active', !!s[key]);
