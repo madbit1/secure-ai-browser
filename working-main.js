@@ -438,7 +438,7 @@ function dockDevTools() {
   const vh = Math.max(0, h - top);
   // addBrowserView only on first attach — this runs per drag-move and
   // re-adding an owned view churns the compositor every frame.
-  if (dtView.webContents.getOwnerWindow() !== mainWindow) {
+  if (BrowserWindow.fromWebContents(dtView.webContents) !== mainWindow) {
     mainWindow.addBrowserView(dtView);
     mainWindow.addBrowserView(getDtSep());
   }
@@ -540,7 +540,9 @@ function attachInputHandlers(wc) {
     }
     if (input.type !== 'keyDown') return;
     const ctrl = input.control || input.meta;
+    const alt = input.alt;
     const key = (input.key || '').toLowerCase();
+    const isPage = wc !== mainWindow.webContents;
 
     if (appSettings.devMode &&
         (key === 'f12' || (ctrl && input.shift && ['i', 'j'].includes(key)))) {
@@ -551,12 +553,56 @@ function attachInputHandlers(wc) {
       return;
     }
 
-    if (!appSettings.shortcuts || !ctrl) return;
+    if (!appSettings.shortcuts) return;
+
+    // Bare keys — no modifier. Return without preventDefault so page keys
+    // keep working.
+    if (!ctrl && !alt) {
+      if (key === 'f5' && isPage) {
+        input.shift ? wc.reloadIgnoringCache() : wc.reload();
+        e.preventDefault();
+      } else if (key === 'f11' && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setFullScreen(!mainWindow.isFullScreen());
+        e.preventDefault();
+      } else if (key === 'f3' && isPage) {
+        findAgain(!input.shift);
+        e.preventDefault();
+      } else if (key === 'escape' && isPage && wc.isLoading()) {
+        wc.stop();
+        e.preventDefault();
+      }
+      return;
+    }
+
+    // Alt navigation — page views only.
+    if (alt && !ctrl) {
+      if (!isPage) return;
+      if (key === 'arrowleft') { if (wc.canGoBack()) wc.goBack(); e.preventDefault(); }
+      else if (key === 'arrowright') { if (wc.canGoForward()) wc.goForward(); e.preventDefault(); }
+      else if (key === 'home') {
+        const t = tabs.find(t2 => t2.view && t2.view.webContents === wc);
+        if (t) loadHomeInView(t.view);
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (!ctrl) return;
     if (key === 't' && input.shift) { reopenClosedTab(); e.preventDefault(); }
-    else if (key === 't') { createTab(); e.preventDefault(); }
+    else if (key === 't' || (key === 'n' && !input.shift)) { createTab(); e.preventDefault(); }
     else if (key === 'w') { if (activeTabIndex >= 0) closeTab(activeTabIndex); e.preventDefault(); }
-    else if (key === 'l') { mainWindow.webContents.send('focus-url'); e.preventDefault(); }
-    else if (key === 'r') { wc.reload(); e.preventDefault(); }
+    else if (key === 'l' || key === 'e' || key === 'k') { mainWindow.webContents.send('focus-url'); e.preventDefault(); }
+    else if (key === 'r') { input.shift ? wc.reloadIgnoringCache() : wc.reload(); e.preventDefault(); }
+    else if (key === 'd' && !input.shift) { mainWindow.webContents.send('fav:toggle'); e.preventDefault(); }
+    else if (key === 'b' && input.shift) { mainWindow.webContents.send('fav:toggle-bar'); e.preventDefault(); }
+    else if (key === 'g' && isPage) { findAgain(!input.shift); e.preventDefault(); }
+    else if (key === 'u' && isPage) {
+      const u = wc.getURL();
+      if (/^https?:/i.test(u)) wc.loadURL('view-source:' + u);
+      e.preventDefault();
+    }
+    else if (key === 's' && isPage && !input.shift) { savePageAs(wc); e.preventDefault(); }
+    else if (key === 'j' && !input.shift) { shell.openPath(downloadFolder); e.preventDefault(); }
     else if (key === 'f') {
       // Ctrl+F in a page view = find-in-page; in the chrome window it
       // keeps its old meaning (favorites search).
@@ -564,7 +610,7 @@ function attachInputHandlers(wc) {
       else mainWindow.webContents.send('find-open');
       e.preventDefault();
     }
-    else if (key === 'p' && wc !== mainWindow.webContents) { wc.print(); e.preventDefault(); }
+    else if (key === 'p' && isPage) { wc.print(); e.preventDefault(); }
     else if (key === 'tab' && input.shift) { cycleTab(-1); e.preventDefault(); }
     else if (key === 'tab') { cycleTab(1); e.preventDefault(); }
     else if (/^[1-9]$/.test(key)) {
@@ -1966,6 +2012,26 @@ ipcMain.handle('navigate', (e, url) => {
   else if (/^(https?:|about:)/i.test(u)) tabs[activeTabIndex].view.webContents.loadURL(u);
 });
 
+let lastFindText = '';
+function findAgain(forward) {
+  const t = tabs[activeTabIndex];
+  if (!t || !t.view) return;
+  if (!lastFindText) { mainWindow.webContents.send('find-open'); return; }
+  t.view.webContents.findInPage(lastFindText, { forward, findNext: true });
+}
+
+async function savePageAs(wc) {
+  let suggested = 'page.html';
+  try { suggested = (new URL(wc.getURL()).hostname || 'page') + '.html'; } catch (e) {}
+  const r = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save page as',
+    defaultPath: path.join(downloadFolder, suggested),
+    filters: [{ name: 'Webpage, Complete', extensions: ['html'] }]
+  });
+  if (r.canceled || !r.filePath) return;
+  try { await wc.savePage(r.filePath, 'HTMLComplete'); } catch (e) { /* save best-effort */ }
+}
+
 ipcMain.handle('find:text', (_e, { text, forward, findNext }) => {
   const t = tabs[activeTabIndex];
   if (!t || !t.view) return;
@@ -1973,7 +2039,8 @@ ipcMain.handle('find:text', (_e, { text, forward, findNext }) => {
     t.view.webContents.stopFindInPage('clearSelection');
     return;
   }
-  t.view.webContents.findInPage(String(text), { forward: forward !== false, findNext: !!findNext });
+  lastFindText = String(text);
+  t.view.webContents.findInPage(lastFindText, { forward: forward !== false, findNext: !!findNext });
 });
 ipcMain.handle('find:stop', () => {
   const t = tabs[activeTabIndex];

@@ -2267,6 +2267,8 @@
             if (t && window.browserAPI.findText) window.browserAPI.findText({ text: t, forward, findNext: true });
         }
         if (window.browserAPI.onFindOpen) window.browserAPI.onFindOpen(openFindBar);
+        if (window.browserAPI.onFavToggle) window.browserAPI.onFavToggle(() => toggleFavoriteCurrentPage());
+        if (window.browserAPI.onFavToggleBar) window.browserAPI.onFavToggleBar(() => toggleFavoritesBar());
         if (window.browserAPI.onFindResult) {
             window.browserAPI.onFindResult(r => {
                 document.getElementById('findCount').textContent =
