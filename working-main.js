@@ -645,7 +645,8 @@ const BLOCKLIST_APEX_ALLOW = new Set([
   'azure.com', 'msn.com', 'apple.com', 'amazon.com', 'amazon.co.uk', 'amazonaws.com',
   'facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'linkedin.com',
   'reddit.com', 'wikipedia.org', 'wikimedia.org', 'netflix.com', 'paypal.com',
-  'ebay.com', 'ebay.co.uk', 'cloudflare.com', 'openai.com', 'anthropic.com',
+  'paypalobjects.com', 'ebay.com', 'ebay.co.uk', 'cloudflare.com', 'openai.com',
+  'anthropic.com',
   'stackoverflow.com', 'stackexchange.com', 'wordpress.com', 'tumblr.com',
   'pinterest.com', 'tiktok.com', 'twitch.tv', 'discord.com', 'discord.gg',
   'telegram.org', 'whatsapp.com', 'signal.org', 'dropbox.com', 'adobe.com',
@@ -4423,7 +4424,11 @@ function hardenSession(ses) {
     'px-cloud.net', 'px-cdn.net', 'px-client.net', 'perimeterx.net',
     'humansecurity.com', 'hcaptcha.com', 'arkoselabs.com', 'funcaptcha.com',
     'geetest.com', 'geetest.org', 'datadome.co', 'challenges.cloudflare.com',
-    'sucuri.net', 'sucuridomain.com'
+    'sucuri.net', 'sucuridomain.com',
+    // Device-intelligence / anti-fraud vendors (ThreatMetrix, iovation):
+    // verification flows silently depend on them — cancelling their calls
+    // leaves the check with no device signal and it fails every attempt.
+    'online-metrix.net', 'iovation.com'
   ];
 
   // Third-party test for cookie blocking: compare the registrable part of
@@ -4441,6 +4446,17 @@ function hardenSession(ses) {
     } catch (e) { return false; }
   };
 
+  // Requests initiated by a compat-mode page get normal third-party
+  // behavior: a site the user marked as broken often *depends* on listed
+  // hosts (PayPal's own telemetry endpoints and device-check vendors are
+  // on privacy lists — cancelling them breaks its verification). Scoped
+  // to the initiator so global blocking stays untouched everywhere else.
+  const initiatorIsCompat = details => {
+    if (!details.initiator) return false;
+    try { return compatHas(new URL(details.initiator).hostname); }
+    catch (e) { return false; }
+  };
+
   const chromeMajor = process.versions.chrome.split('.')[0];
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
@@ -4452,7 +4468,7 @@ function hardenSession(ses) {
     // except challenge providers: the Cloudflare/hCaptcha iframe needs its
     // own cookies to finish verification, stripping them loops the page
     // on "Just a moment…" forever (same reason CHALLENGE_SUFFIXES exists).
-    if (appSettings.blockCookies && isThirdParty(details)) {
+    if (appSettings.blockCookies && isThirdParty(details) && !initiatorIsCompat(details)) {
       let reqHost = '';
       try { reqHost = new URL(details.url).hostname; } catch (e) {}
       if (!CHALLENGE_SUFFIXES.some(s => reqHost === s || reqHost.endsWith('.' + s))) {
@@ -4506,8 +4522,9 @@ function hardenSession(ses) {
     }
 
     // Suffix-walk lookup: O(labels) per request — matters at 200k+ domains.
-    // "Block Trackers" settings toggle gates the whole list.
-    callback({ cancel: appSettings.blockTrackers && blocklistHas(hostname) });
+    // "Block Trackers" settings toggle gates the whole list. Compat pages
+    // keep their own dependencies (initiator-scoped, see above).
+    callback({ cancel: appSettings.blockTrackers && blocklistHas(hostname) && !initiatorIsCompat(details) });
   });
   
   // Set strict privacy headers
@@ -4522,7 +4539,7 @@ function hardenSession(ses) {
     // Block Third-Party Cookies: don't let cross-site responses store them —
     // challenge providers exempted (verification cookies must persist or the
     // check loops forever).
-    if (appSettings.blockCookies && isThirdParty(details)) {
+    if (appSettings.blockCookies && isThirdParty(details) && !initiatorIsCompat(details)) {
       let reqHost = '';
       try { reqHost = new URL(details.url).hostname; } catch (e) {}
       if (!CHALLENGE_SUFFIXES.some(s => reqHost === s || reqHost.endsWith('.' + s))) {
