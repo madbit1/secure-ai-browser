@@ -766,15 +766,15 @@ function warningPage(url, analysis) {
     <p style="background:#1c2128;border-radius:6px;padding:12px;"><b>Why you're seeing this:</b> ${escapeHtml(topWhy)}</p>
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
     <p style="margin-top:24px;">
-      <a href="secure://leave" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
-      <a href="secure://proceed-once?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed once</a>
-      <a href="secure://proceed?url=${encodeURIComponent(url)}" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
+      <a href="#" onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
+      <a href="#" onclick="console.log('@@sab-proceed-once@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed once</a>
+      <a href="#" onclick="console.log('@@sab-proceed@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
     </p>
     <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed once</b> loads it this time only — you'll be warned again next visit. <b>Trust</b> adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
     <p style="font-size:12px;margin-top:16px;">
-      <a href="secure://settings#help" style="color:#58a6ff;text-decoration:none;">How these warnings work — Help &amp; Guide</a>
+      <a href="#" onclick="console.log('@@sab-open@@secure://settings#help');return false;" style="color:#58a6ff;text-decoration:none;">How these warnings work — Help &amp; Guide</a>
       <span style="color:#484f58;">&nbsp;·&nbsp;</span>
-      <a href="secure://disable-warnings?url=${encodeURIComponent(url)}" style="color:#8b949e;text-decoration:none;">Turn off warning pages</a> <span style="color:#8b949e;">(experienced users — re-enable in Settings → Security)</span>
+      <a href="#" onclick="console.log('@@sab-disable-warnings@@${encodeURIComponent(url)}');return false;" style="color:#8b949e;text-decoration:none;">Turn off warning pages</a> <span style="color:#8b949e;">(experienced users — re-enable in Settings → Security)</span>
     </p>
   </body></html>`;
 }
@@ -1207,8 +1207,9 @@ function createTab(url = '', container = 'default') {
   attachInputHandlers(view.webContents);
   try { view.webContents.setZoomFactor(appSettings.pageZoom || 1); } catch (e) {}
 
-  // In-page warning banners signal their dismissal over a console marker —
-  // record the host so re-scans don't re-inject it on this tab.
+  // Interstitial + in-page banner actions arrive as console markers — the
+  // warning page is a data: document, and Chromium never fires
+  // will-navigate for links inside one, so anchor hrefs are dead ends.
   view.webContents.on('console-message', (_e, _level, message) => {
     if (message === '@@sab-warn-dismiss@@') {
       const host = hostOf(view.webContents.getURL() || '');
@@ -1216,6 +1217,55 @@ function createTab(url = '', container = 'default') {
         if (!warnDismissed.has(view.webContents.id)) warnDismissed.set(view.webContents.id, new Set());
         warnDismissed.get(view.webContents.id).add(host);
       }
+      return;
+    }
+    const markerArg = prefix => {
+      let arg = '';
+      try { arg = decodeURIComponent(message.slice(prefix.length)); } catch (e) { /* malformed */ }
+      return arg;
+    };
+    if (message.startsWith('@@sab-leave@@')) {
+      // Back is only safe when the previous entry isn't the flagged URL
+      // itself (post-load blocks DO commit the page) — otherwise we'd land
+      // on the site again and re-trigger the interstitial.
+      const flagged = markerArg('@@sab-leave@@');
+      const nav = view.webContents.navigationHistory;
+      const idx = nav.getActiveIndex();
+      const prev = idx > 0 ? (nav.getEntryAtIndex(idx - 1) || {}).url || '' : '';
+      if (prev && prev !== flagged) view.webContents.goBack();
+      else loadHomeInView(view);
+    } else if (message === '@@sab-home@@') {
+      loadHomeInView(view);
+    } else if (message.startsWith('@@sab-proceed-once@@')) {
+      const target = markerArg('@@sab-proceed-once@@');
+      if (/^https?:/i.test(target)) {
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+    } else if (message.startsWith('@@sab-proceed@@')) {
+      const target = markerArg('@@sab-proceed@@');
+      if (/^https?:/i.test(target)) {
+        try { trustAdd(new URL(target).hostname); } catch (e2) { /* malformed */ }
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+    } else if (message.startsWith('@@sab-disable-warnings@@')) {
+      const target = markerArg('@@sab-disable-warnings@@');
+      appSettings.threatWarnings = false;
+      saveAppSettings();
+      if (mainWindow) {
+        mainWindow.webContents.send('sec-event', {
+          kind: 'warn', type: 'info',
+          message: '⚠️ Site warning pages turned off — re-enable in Settings → Security'
+        });
+      }
+      if (/^https?:/i.test(target)) {
+        navApproved.add(target);
+        view.webContents.loadURL(target);
+      }
+    } else if (message.startsWith('@@sab-open@@')) {
+      const target = markerArg('@@sab-open@@');
+      if (/^secure:\/\/(settings|home|donate)/.test(target)) createTab(target);
     }
   });
   view.webContents.on('destroyed', () => {
@@ -3645,19 +3695,19 @@ async function scanWebsiteForThreats(url, webContents) {
           <head><title>⚠️ Website Blocked</title></head>
           <body style="font-family: Arial; text-align: center; padding: 50px; background: #ffe6e6;">
             <h1 style="color: #cc0000;">⚠️ DANGEROUS WEBSITE BLOCKED</h1>
-            <h2>${url}</h2>
-            <p><strong>Threat Level: ${analysis.protectionLevel}</strong></p>
+            <h2>${escapeHtml(url)}</h2>
+            <p><strong>Threat Level: ${escapeHtml(analysis.protectionLevel)}</strong></p>
             <div style="background: white; padding: 20px; margin: 20px; border-radius: 8px; text-align: left;">
               <h3>🚨 Detected Threats:</h3>
               ${analysis.threats.map(threat => `
                 <div style="margin: 10px 0; padding: 10px; background: #ffeeee; border-left: 4px solid #cc0000;">
-                  <strong>${threat.type}</strong> (${threat.severity})<br>
-                  ${threat.description}
+                  <strong>${escapeHtml(threat.type)}</strong> (${escapeHtml(threat.severity)})<br>
+                  ${escapeHtml(threat.description)}
                 </div>
               `).join('')}
             </div>
-            <button onclick="window.history.back(); if(window.opener) window.opener.browserAPI.goBack();" style="padding: 10px 20px; background: #007cba; color: white; border: none; border-radius: 4px; cursor: pointer;">← Go Back</button>
-            <button onclick="window.location.href='https://google.com'" style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; margin-left: 10px;">🏠 Go to Google</button>
+            <button onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}')" style="padding: 10px 20px; background: #007cba; color: white; border: none; border-radius: 4px; cursor: pointer;">← Leave this site</button>
+            <button onclick="console.log('@@sab-home@@')" style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; margin-left: 10px;">🏠 Go to Home</button>
           </body>
         </html>
       `));
