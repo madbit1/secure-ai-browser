@@ -1257,10 +1257,30 @@ function createTab(url = '', container = 'default') {
       const nav = view.webContents.navigationHistory;
       const idx = nav.getActiveIndex();
       const prev = idx > 0 ? (nav.getEntryAtIndex(idx - 1) || {}).url || '' : '';
-      if (prev && prev !== flagged) view.webContents.goBack();
+      const prevUsable = prev && prev !== flagged &&
+        !/^(about:|data:|chrome-error:)/i.test(prev);
+      if (prevUsable) view.webContents.goBack();
       else loadHomeInView(view);
     } else if (message === '@@sab-home@@') {
       loadHomeInView(view);
+    } else if (message === '@@sab-unblock@@') {
+      // "Show anyway" on the post-load overlay — remembered for the life
+      // of this tab so re-scans don't re-cover the page.
+      const host = hostOf(view.webContents.getURL() || '');
+      if (host) {
+        if (!warnDismissed.has(view.webContents.id)) warnDismissed.set(view.webContents.id, new Set());
+        warnDismissed.get(view.webContents.id).add(host);
+      }
+    } else if (message.startsWith('@@sab-trust@@')) {
+      const target = markerArg('@@sab-trust@@');
+      if (/^https?:/i.test(target)) {
+        try { trustAdd(new URL(target).hostname); } catch (e2) { /* malformed */ }
+        const host = hostOf(view.webContents.getURL() || '');
+        if (host) {
+          if (!warnDismissed.has(view.webContents.id)) warnDismissed.set(view.webContents.id, new Set());
+          warnDismissed.get(view.webContents.id).add(host);
+        }
+      }
     } else if (message.startsWith('@@sab-proceed-once@@')) {
       const target = markerArg('@@sab-proceed-once@@');
       if (/^https?:/i.test(target)) {
@@ -3727,31 +3747,47 @@ async function scanWebsiteForThreats(url, webContents) {
     
     const analysis = await threatDetector.analyzeWebsite(url, content, scripts);
     
-    if (analysis.blocked) {
-      // Block dangerous website
-      await webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`
-        <html>
-          <head><title>⚠️ Website Blocked</title></head>
-          <body style="font-family: Arial; text-align: center; padding: 50px; background: #ffe6e6;">
-            <h1 style="color: #cc0000;">⚠️ DANGEROUS WEBSITE BLOCKED</h1>
-            <h2>${escapeHtml(url)}</h2>
-            <p><strong>Threat Level: ${escapeHtml(analysis.protectionLevel)}</strong></p>
-            <div style="background: white; padding: 20px; margin: 20px; border-radius: 8px; text-align: left;">
-              <h3>🚨 Detected Threats:</h3>
-              ${analysis.threats.map(threat => `
-                <div style="margin: 10px 0; padding: 10px; background: #ffeeee; border-left: 4px solid #cc0000;">
-                  <strong>${escapeHtml(threat.type)}</strong> (${escapeHtml(threat.severity)})<br>
-                  ${escapeHtml(threat.description)}
-                </div>
-              `).join('')}
-            </div>
-            <button onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}')" style="padding: 10px 20px; background: #007cba; color: white; border: none; border-radius: 4px; cursor: pointer;">← Leave this site</button>
-            <button onclick="console.log('@@sab-home@@')" style="padding: 10px 20px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; margin-left: 10px;">🏠 Go to Home</button>
-          </body>
-        </html>
-      `));
-    } else if (analysis.threats.length > 0 &&
-               !(warnDismissed.get(webContents.id) || new Set()).has(hostOf(url))) {
+    const scanHost = hostOf(url);
+    const scanDismissed = (warnDismissed.get(webContents.id) || new Set()).has(scanHost);
+    if (analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost)) {
+      // Dismissable overlay ON the page — not a dead-end replacement page.
+      // The site's bytes already loaded and its scripts already ran before
+      // this deep scan finished, so swapping to a "blocked" page adds
+      // nothing but friction. The overlay keeps the strong warning but
+      // gives the user real, informed choices.
+      const ovHtml = `<div style="max-width:640px;margin:6vh auto;padding:28px;background:#161b22;border:1px solid #f85149;border-radius:12px;font-family:Arial,sans-serif;color:#e6edf3;">
+        <h1 style="color:#f85149;margin:0 0 10px;font-size:22px;">⛔ Dangerous site — strong warning</h1>
+        <p style="word-break:break-all;color:#8b949e;font-size:12px;margin:0 0 8px;">${escapeHtml(url)}</p>
+        <p style="margin:0 0 12px;">Threat level: <b>${escapeHtml(analysis.protectionLevel)}</b></p>
+        ${analysis.threats.map(t => `
+          <div style="margin:8px 0;padding:10px;background:#2a1618;border-left:4px solid #f85149;border-radius:4px;">
+            <b>${escapeHtml(t.type)}</b> (${escapeHtml(t.severity)})<br>
+            <span style="font-size:12px;color:#c9d1d9;">${escapeHtml(t.description)}</span>
+          </div>`).join('')}
+        <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;">
+          <button data-act="dismiss" style="padding:10px 16px;background:#9e6a03;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">Show anyway — I accept the risk</button>
+          <button data-act="trust" style="padding:10px 16px;background:#484f58;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">Trust this site</button>
+          <button data-act="leave" style="padding:10px 16px;background:#238636;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">← Leave</button>
+          <button data-act="home" style="padding:10px 16px;background:#21262d;color:#c9d1d9;border:1px solid #484f58;border-radius:6px;cursor:pointer;font-size:13px;">🏠 Home</button>
+        </div>
+        <p style="color:#8b949e;font-size:11px;margin:14px 0 0;">"Show anyway" applies to this tab only — the warning returns on your next visit. "Trust" adds the site to Settings → Security permanently.</p>
+      </div>`;
+      const overlayScript = `(() => {
+        const old = document.getElementById('sab-block-overlay');
+        if (old) old.remove();
+        const ov = document.createElement('div');
+        ov.id = 'sab-block-overlay';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(13,17,23,.96);overflow:auto;';
+        ov.innerHTML = ${JSON.stringify(ovHtml)};
+        (document.documentElement || document.body).appendChild(ov);
+        const act = (sel, fn) => { const b = ov.querySelector(sel); if (b) b.addEventListener('click', fn); };
+        act('[data-act="dismiss"]', () => { try { console.log('@@sab-unblock@@'); } catch (e) {} ov.remove(); });
+        act('[data-act="trust"]',   () => { try { console.log('@@sab-trust@@${encodeURIComponent(url)}'); } catch (e) {} ov.remove(); });
+        act('[data-act="leave"]',   () => { try { console.log('@@sab-leave@@${encodeURIComponent(url)}'); } catch (e) {} });
+        act('[data-act="home"]',    () => { try { console.log('@@sab-home@@'); } catch (e) {} });
+      })()`;
+      try { await webContents.executeJavaScript(overlayScript); } catch (e) { /* tab gone */ }
+    } else if (analysis.threats.length > 0 && !scanDismissed) {
       // Show warning but allow access — unless the user already dismissed
       // the banner for this host (kept until the tab closes).
       const warningScript = `
