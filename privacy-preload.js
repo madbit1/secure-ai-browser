@@ -208,35 +208,6 @@ const script = `(function () {
     }
   } catch (e) { /* timezone spoof unavailable */ }
 
-  // --- UA Client Hints (JS side): report Google Chrome, not Chromium/
-  // Electron — sites gate features (e.g. passkeys) on this ---
-  try {
-    const major = (navigator.userAgent.match(/Chrome.([0-9]+)/) || [0, '126'])[1];
-    const brands = [
-      { brand: 'Not_A Brand', version: '8' },
-      { brand: 'Chromium', version: major },
-      { brand: 'Google Chrome', version: major }
-    ];
-    const fullVersionList = [
-      { brand: 'Not_A Brand', version: '8.0.0.0' },
-      { brand: 'Chromium', version: major + '.0.0.0' },
-      { brand: 'Google Chrome', version: major + '.0.0.0' }
-    ];
-    const fakeUAData = {
-      brands, mobile: false, platform: 'Windows',
-      getHighEntropyValues: () => Promise.resolve({
-        architecture: 'x86', bitness: '64', brands,
-        fullVersionList, mobile: false, model: '',
-        platform: 'Windows', platformVersion: '15.0.0',
-        uaFullVersion: major + '.0.0.0', wow64: false
-      }),
-      toJSON: () => ({ brands, mobile: false, platform: 'Windows' })
-    };
-    Object.defineProperty(Navigator.prototype, 'userAgentData', {
-      get: () => fakeUAData, configurable: true
-    });
-  } catch (e) { /* userAgentData unavailable */ }
-
   // --- WebAuthn gesture gate ---------------------------------------------
   // Spec (and real Chrome) requires a user gesture for credentials.get()/
   // create(). Without enforcement, sites pop the OS passkey prompt at page
@@ -301,6 +272,44 @@ const script = `(function () {
     writable: false
   });
 })();`;
+
+// UA Client Hints (JS side): report Google Chrome, not Chromium/Electron —
+// sites gate features (e.g. passkeys) on this. Runs ALWAYS, even in compat
+// mode: the claimed version must match the UA header everywhere or the
+// mismatch itself is a bot tell.
+const uaDataScript = `(function () {
+  try {
+    const full = (navigator.userAgent.match(/Chrome.([0-9.]+)/) || [0, '159.0.0.0'])[1];
+    const major = full.split('.')[0];
+    const brands = [
+      { brand: 'Not_A Brand', version: '8' },
+      { brand: 'Chromium', version: major },
+      { brand: 'Google Chrome', version: major }
+    ];
+    // UA reduction: fullVersionList stays at x.0.0.0 — only uaFullVersion
+    // carries the real build (matches desktop Chrome behavior).
+    const fullVersionList = [
+      { brand: 'Not_A Brand', version: '8.0.0.0' },
+      { brand: 'Chromium', version: major + '.0.0.0' },
+      { brand: 'Google Chrome', version: major + '.0.0.0' }
+    ];
+    const fakeUAData = {
+      brands, mobile: false, platform: 'Windows',
+      getHighEntropyValues: () => Promise.resolve({
+        architecture: 'x86', bitness: '64', brands,
+        fullVersionList, mobile: false, model: '',
+        platform: 'Windows', platformVersion: '15.0.0',
+        uaFullVersion: full, wow64: false
+      }),
+      toJSON: () => ({ brands, mobile: false, platform: 'Windows' })
+    };
+    Object.defineProperty(Navigator.prototype, 'userAgentData', {
+      get: () => fakeUAData, configurable: true
+    });
+  } catch (e) { /* userAgentData unavailable */ }
+})();`;
+
+webFrame.executeJavaScript(uaDataScript).catch(() => {});
 
 // Compatibility mode: hosts the user marked as needing a real fingerprint
 // (anti-bot verification like PerimeterX fails under spoofing). Asked

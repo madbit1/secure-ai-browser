@@ -4143,7 +4143,7 @@ async function probeIdentityHeaders() {
     const problems = [];
     const ua = h['user-agent'] || '';
     if (/electron/i.test(ua)) problems.push('UA leaks Electron');
-    if (!ua.includes('Chrome/126.0.0.0')) problems.push('UA not normalized');
+    if (!ua.includes(`Chrome/${CLAIMED_CHROME}`)) problems.push('UA not normalized');
     const chUa = h['sec-ch-ua'] || '';
     if (!chUa.includes('Chromium') || !chUa.includes('Google Chrome') || /electron/i.test(chUa)) {
       problems.push('Client Hints inconsistent: ' + (chUa || 'missing'));
@@ -4405,12 +4405,21 @@ async function runSecurityTest(testType) {
 
 // Every session (default + container partitions) gets identical hardening —
 // a container that bypassed the blocklist or kill switch would be a hole.
+// Chrome version we claim to the world. Must stay current — Google
+// Workspace and other version-gated sites reject older majors outright
+// (a frozen 126 read as "unsupported browser" once stable hit ~159).
+// Bump alongside real Chrome stable releases. One value feeds the UA
+// string, Sec-CH-UA header and (via navigator.userAgent) userAgentData —
+// all three must agree or the mismatch itself reads as a bot.
+const CLAIMED_CHROME = '159.0.8154.113';
+const CLAIMED_CHROME_MAJOR = CLAIMED_CHROME.split('.')[0];
+
 function hardenSession(ses) {
   // Normalize User-Agent: removes the Electron marker and freezes the Chrome
   // version so our exact build is not identifiable
   ses.setUserAgent(
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-    '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+    `(KHTML, like Gecko) Chrome/${CLAIMED_CHROME} Safari/537.36`
   );
 
   // Client Hints: real Chrome always sends sec-ch-ua — stripping them while
@@ -4457,10 +4466,9 @@ function hardenSession(ses) {
     catch (e) { return false; }
   };
 
-  const chromeMajor = process.versions.chrome.split('.')[0];
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = details.requestHeaders || {};
-    headers['Sec-CH-UA'] = `"Not_A Brand";v="8", "Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}"`;
+    headers['Sec-CH-UA'] = `"Not_A Brand";v="8", "Chromium";v="${CLAIMED_CHROME_MAJOR}", "Google Chrome";v="${CLAIMED_CHROME_MAJOR}"`;
     headers['Sec-CH-UA-Mobile'] = '?0';
     headers['Sec-CH-UA-Platform'] = '"Windows"';
     headers['Accept-Language'] = 'en-US,en;q=0.9';
