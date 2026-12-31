@@ -381,7 +381,7 @@
         }
 
         /* Save-password consent bar — slides in under the favorites bar */
-        #pwPrompt {
+        #pwPrompt, #extPrompt {
             display: none;
             align-items: center;
             gap: 8px;
@@ -390,7 +390,7 @@
             border-bottom: 1px solid var(--border);
             font-size: 13px;
         }
-        #pwPrompt.show { display: flex; }
+        #pwPrompt, #extPrompt.show { display: flex; }
         #pwPromptText { flex: 0 1 auto; }
         #pwPromptSecret {
             flex: 0 1 260px;
@@ -403,17 +403,17 @@
             outline: none;
         }
         #pwPromptSecret:focus { border-color: var(--accent); }
-        #pwPrompt button {
+        #pwPrompt, #extPrompt button {
             padding: 5px 14px;
             font-size: 12.5px;
             border-radius: 6px;
             cursor: pointer;
             border: 1px solid var(--border);
         }
-        #pwPrompt .pw-save { background: var(--accent-dim); color: #fff; border-color: transparent; font-weight: 600; }
-        #pwPrompt .pw-muted { background: transparent; color: var(--text-dim); }
-        #pwPrompt .pw-muted:hover { color: var(--text); }
-        #pwPrompt .pw-error { color: var(--warning); font-size: 12px; }
+        #pwPrompt, #extPrompt .pw-save { background: var(--accent-dim); color: #fff; border-color: transparent; font-weight: 600; }
+        #pwPrompt, #extPrompt .pw-muted { background: transparent; color: var(--text-dim); }
+        #pwPrompt, #extPrompt .pw-muted:hover { color: var(--text); }
+        #pwPrompt, #extPrompt .pw-error { color: var(--warning); font-size: 12px; }
 
         #favDropdown {
             position: fixed; top: 110px; left: 60px; z-index: 10000;
@@ -688,6 +688,16 @@
         <button id="pwPromptClose" class="pw-muted" title="Not now">×</button>
     </div>
 
+    <!-- External-link switcher — links launched by other apps can be
+         handed to a different installed browser instead -->
+    <div id="extPrompt">
+        <span id="extPromptText"></span>
+        <button id="extPromptOpen" class="pw-save">Open here</button>
+        <span id="extPromptAlts"></span>
+        <button id="extPromptAlways" class="pw-muted" title="Stop asking — always open links here">Always here</button>
+        <button id="extPromptClose" class="pw-muted" title="Open here">×</button>
+    </div>
+
     <div id="findBar">
         <input id="findInput" placeholder="Find in page">
         <span id="findCount"></span>
@@ -894,6 +904,48 @@
                 saveBtn.onclick = () => pwPromptDecide(d.locked ? 'unlock' : 'save');
                 document.getElementById('pwPromptNever').onclick = () => pwPromptDecide('never');
                 document.getElementById('pwPromptClose').onclick = () => pwPromptDecide('dismiss');
+                bar.classList.add('show');
+                if (typeof reportChromeHeight === 'function') reportChromeHeight();
+            });
+        }
+
+        // --- External-link switcher --------------------------------------
+        // A link arrived from the OS (default-browser launch / second
+        // instance). Show it plus a per-installed-browser escape hatch —
+        // 'Always here' flips the setting off in the main process.
+        let extPromptId = null;
+        function hideExtPrompt() {
+            extPromptId = null;
+            const bar = document.getElementById('extPrompt');
+            if (bar) bar.classList.remove('show');
+            if (typeof reportChromeHeight === 'function') reportChromeHeight();
+        }
+        function extPromptDecide(action, exe) {
+            const id = extPromptId;
+            hideExtPrompt();
+            if (id && window.browserAPI && window.browserAPI.externalLinkDecide) {
+                window.browserAPI.externalLinkDecide(id, action, exe);
+            }
+        }
+        if (window.browserAPI && window.browserAPI.onExternalLinkPrompt) {
+            window.browserAPI.onExternalLinkPrompt(d => {
+                extPromptId = d.id;
+                const bar = document.getElementById('extPrompt');
+                const short = d.url.length > 70 ? d.url.slice(0, 70) + '…' : d.url;
+                document.getElementById('extPromptText').textContent = `🔗 ${short}`;
+                document.getElementById('extPromptOpen').onclick = () => extPromptDecide('open');
+                document.getElementById('extPromptAlways').onclick = () => extPromptDecide('always');
+                document.getElementById('extPromptClose').onclick = () => extPromptDecide('open');
+                const alts = document.getElementById('extPromptAlts');
+                alts.innerHTML = '';
+                for (const b of d.browsers || []) {
+                    const btn = document.createElement('button');
+                    btn.className = 'pw-muted';
+                    btn.textContent = `→ ${b.name}`;
+                    btn.title = `Open in ${b.name}`;
+                    btn.onclick = () => extPromptDecide('alt', b.exe);
+                    alts.appendChild(btn);
+                }
                 bar.classList.add('show');
                 if (typeof reportChromeHeight === 'function') reportChromeHeight();
             });

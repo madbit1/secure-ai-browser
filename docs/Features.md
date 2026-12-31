@@ -34,6 +34,10 @@ AES-256-GCM encrypted local vault for credentials and cards. Auto-locks on inact
 
 F12 / Ctrl+Shift+I / Ctrl+Shift+J opens DevTools as a panel docked at the right edge of the window — drag the splitter to resize. Requires Dev Mode (Settings → General).
 
+## Link switcher (default-browser handoff)
+
+When the browser is the Windows default, a link clicked in another app shows a switcher bar instead of loading blindly — open it here, forward it to another installed browser (detected via registry App Paths: Edge, Chrome, Firefox, Brave, Opera, Vivaldi), or "Always here" to stop asking. Forwarded links launch the chosen browser's exe directly; the exe path is validated against the detected list, never taken from the renderer.
+
 ## Appearance
 
 Dark / light / system themes, plus an optional forced dark mode for websites (Chromium auto-dark; Settings → Appearance, takes effect after one restart).

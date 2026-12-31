@@ -124,6 +124,11 @@ const browserAPI = {
     ipcRenderer.invoke('password-save:decide', { id, action, secret }),
   onPasswordSavePrompt: (cb) =>
     ipcRenderer.on('password-save-prompt', (_e, d) => cb(d)),
+  // External-link switcher: OS-launched links prompt for the target browser
+  externalLinkDecide: (id, action, exe) =>
+    ipcRenderer.invoke('external-link:decide', { id, action, exe }),
+  onExternalLinkPrompt: (cb) =>
+    ipcRenderer.on('external-link-prompt', (_e, d) => cb(d)),
   vaultUnlockRecovery: (secretKey) =>
     ipcRenderer.invoke('vault:unlockRecovery', { secretKey }),
   vaultGenerateEmailCode: (recoveryKey) => ipcRenderer.invoke('vault:generateEmailCode', { recoveryKey }),

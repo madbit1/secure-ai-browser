@@ -116,6 +116,96 @@ function urlFromArgv(argv) {
   return '';
 }
 let pendingExternalUrl = urlFromArgv(process.argv);
+let chromeReady = false; // working.html finished loading — safe to send prompts
+
+// Other browsers installed on this machine — for the "which browser?"
+// switcher shown when the OS hands us a link. Registry App Paths covers
+// non-standard install dirs; common paths are the fallback.
+let altBrowsersCache = null;
+function detectAltBrowsers() {
+  if (altBrowsersCache) return altBrowsersCache;
+  const found = [];
+  const seen = new Set();
+  const candidates = [
+    ['Microsoft Edge', 'msedge.exe'],
+    ['Google Chrome', 'chrome.exe'],
+    ['Firefox', 'firefox.exe'],
+    ['Brave', 'brave.exe'],
+    ['Opera', 'opera.exe'],
+    ['Vivaldi', 'vivaldi.exe']
+  ];
+  for (const [name, exe] of candidates) {
+    for (const hive of ['HKLM', 'HKCU']) {
+      try {
+        const out = execFileSync('reg', ['query',
+          `${hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`, '/ve'],
+          { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        const m = out.match(/REG_SZ\s+(.+)/);
+        const p = m && m[1] && m[1].trim();
+        if (p && fs.existsSync(p) && path.resolve(p) !== path.resolve(process.execPath) && !seen.has(p.toLowerCase())) {
+          seen.add(p.toLowerCase());
+          found.push({ name, exe: p });
+          break;
+        }
+      } catch (e) { /* not registered in this hive */ }
+    }
+  }
+  altBrowsersCache = found;
+  return found;
+}
+
+// Route a link that arrived from the OS: open it here, or — when the
+// user wants a switcher and another browser exists — ask first.
+const pendingLinkPrompts = new Map(); // id -> { url, timer }
+function routeExternalUrl(u) {
+  const u2 = String(u || '');
+  const alts = detectAltBrowsers();
+  if (!appSettings.linkPrompt || !alts.length || !chromeReady ||
+      !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading() ||
+      !/^(https?|file):/i.test(u2)) {
+    createTab(u2);
+    return;
+  }
+  const id = crypto.randomBytes(8).toString('hex');
+  const timer = setTimeout(() => { pendingLinkPrompts.delete(id); createTab(u2); }, 5 * 60 * 1000);
+  pendingLinkPrompts.set(id, { url: u2, timer });
+  mainWindow.webContents.send('external-link-prompt', { id, url: u2, browsers: alts });
+}
+
+ipcMain.handle('external-link:decide', (_e, { id, action, exe }) => {
+  const p = pendingLinkPrompts.get(id);
+  if (!p) return { ok: false, error: 'Prompt expired' };
+  pendingLinkPrompts.delete(id);
+  clearTimeout(p.timer);
+
+  if (action === 'always') {
+    appSettings.linkPrompt = false;
+    saveAppSettings();
+  }
+  if (action === 'open' || action === 'always' || action === 'dismiss') {
+    // 'dismiss' still opens — the user clicked a real link, don't lose it.
+    createTab(p.url);
+    return { ok: true };
+  }
+  if (action === 'alt') {
+    // Only launch an exe we detected ourselves — never trust the renderer.
+    const alt = detectAltBrowsers().find(b => b.exe === exe);
+    if (!alt) return { ok: false, error: 'Unknown browser' };
+    try {
+      spawn(alt.exe, [p.url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('sec-event', {
+          message: `↗ Sent ${p.url} to ${alt.name}`, type: 'info'
+        });
+      }
+      return { ok: true };
+    } catch (e) {
+      createTab(p.url); // forwarding failed — open here rather than lose it
+      return { ok: false, error: e.message };
+    }
+  }
+  return { ok: false, error: 'Unknown action' };
+});
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -127,8 +217,8 @@ if (!gotSingleInstanceLock) {
       // The window may not exist yet on a racing cold launch — a tab
       // created before createWindow() is silently lost, so stash it like
       // a first-instance handoff and let did-finish-load consume it.
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        createTab(u);
+      if (mainWindow && !mainWindow.isDestroyed() && chromeReady) {
+        routeExternalUrl(u);
       } else {
         pendingExternalUrl = u;
       }
@@ -221,6 +311,11 @@ let appSettings = {
   // Which password manager handles detected logins: our encrypted vault,
   // a third-party extension (Bitwarden etc. installed by the user), or none.
   passwordManager: 'builtin',
+  // When the OS hands us a link (default-browser launch / second-instance
+  // handoff), ask which browser should take it — escape hatch when this
+  // browser has trouble with a site. 'Always open here' in the prompt
+  // turns this off.
+  linkPrompt: true,
   // Default zoom applied to every new tab view (1.0 = 100%). Ctrl+± and
   // Ctrl+wheel zoom per tab; this is the starting level.
   pageZoom: 1.0,
@@ -1214,10 +1309,12 @@ function createWindow() {
   // Create first tab after window loads — restore the previous session,
   // then open whatever URL the OS launched us with (default-browser link).
   mainWindow.webContents.once('did-finish-load', () => {
+    chromeReady = true;
     restoreSession();
     if (pendingExternalUrl) {
-      createTab(pendingExternalUrl);
+      const u = pendingExternalUrl;
       pendingExternalUrl = '';
+      routeExternalUrl(u);
     }
   });
 

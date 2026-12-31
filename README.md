@@ -31,6 +31,7 @@ An Electron-based secure browser with:
 - AI auto-tagged favorites: searchable by keyword (title + URL + tags), keyboard-navigable dropdown
 - Hardware acceleration toggle (GPU rasterization / software fallback) + one-press restart
 - Passkeys/WebAuthn via Windows Hello — gesture-gated so pages can't spam prompts at load
+- Link switcher for OS-launched URLs — when set as the default browser, incoming links can be forwarded to another installed browser instead
 - Embedded DevTools dock (F12 — right-side panel, draggable splitter); adaptive toolbar; dark/light/system theming + optional forced dark mode on websites
 
 Quick start (Windows)

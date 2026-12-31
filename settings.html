@@ -490,6 +490,13 @@
                         </div>
                         <div class="toggle" id="togDevMode" onclick="toggleAppFeature(this, 'devMode')"></div>
                     </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Link Switcher</div>
+                            <div class="setting-description">When a link arrives from another app, ask which browser should open it — handy while this browser is your system default</div>
+                        </div>
+                        <div class="toggle" id="togLinkPrompt" onclick="toggleAppFeature(this, 'linkPrompt')"></div>
+                    </div>
                 </div>
 
                 <div class="setting-group">
@@ -1429,7 +1436,11 @@
                             <b>Report a problem:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/issues/new/choose')">file a bug report or broken-site report on GitHub</a> <span class="setting-description">(crash dumps, if any: %APPDATA%\secure-ai-browser\Crashpad)</span><br>
                             <b>Privacy policy:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://privacy')">secure://privacy</a> <span class="setting-description">(built in — themed, works offline)</span><br>
                             <b>Support the project:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://donate')">Donate / GitHub Sponsors</a><br>
-                            <b>Brand:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/stylish-future-technologies')">Stylish Future Technologies</a>
+                            <b>Brand:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/stylish-future-technologies')">Stylish Future Technologies</a><br>
+                            <b>Links from other apps:</b> when this browser is your Windows default, a link clicked
+                            elsewhere shows the <b>🔗 switcher bar</b> — Open here, forward to another installed
+                            browser (Edge, Chrome, Firefox… whichever you have), or Always here to stop asking.
+                            Toggle it under Settings → General → <b>Link Switcher</b>.
                         </div>
                     </div>
                 </div>
@@ -3841,7 +3852,7 @@
                 await window.browserAPI.appSetSetting(key, on);
             }
             showNotification(
-                ({ devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages', forceDarkMode: 'Force dark websites' }[key] || key) +
+                ({ devMode: 'Developer mode', shortcuts: 'Keyboard shortcuts', contextMenu: 'Context menu', threatWarnings: 'Site warning pages', forceDarkMode: 'Force dark websites', linkPrompt: 'Link switcher' }[key] || key) +
                 (on ? ' enabled' : ' disabled') +
                 (key === 'forceDarkMode' ? ' — applies on restart' : ''), 'info');
         }
@@ -3850,7 +3861,7 @@
             const api = window.browserAPI;
             if (!api || !api.appGetSettings) return;
             const s = await api.appGetSettings();
-            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings', forceDarkMode: 'togForceDark' };
+            const map = { devMode: 'togDevMode', shortcuts: 'togShortcuts', contextMenu: 'togContextMenu', threatWarnings: 'togThreatWarnings', forceDarkMode: 'togForceDark', linkPrompt: 'togLinkPrompt' };
             for (const [key, id] of Object.entries(map)) {
                 const el = document.getElementById(id);
                 if (el) el.classList.toggle('active', !!s[key]);
