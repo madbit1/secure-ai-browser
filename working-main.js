@@ -204,7 +204,11 @@ let appSettings = {
   donorCode: '',
   // Continuous exit-tampering monitoring while Tor is up (auto-rotates
   // away from a modifying exit). Default on.
-  torSnoopMonitor: true
+  torSnoopMonitor: true,
+  // 'light' | 'dark' | 'system' — persisted here (not just chrome
+  // localStorage) so nativeTheme.themeSource applies BEFORE any page
+  // loads at startup, and survives a Clear Site Data wipe of localStorage.
+  themeMode: 'system'
 };
 
 // Donor code check — ed25519 signature over the "SAB-DONOR-XXXXXXXX" id.
@@ -3389,14 +3393,31 @@ ipcMain.handle('sec:deepCheckNow', () => { deepSecurityCheck(); return true; });
 ipcMain.handle('clear-data', async (_e, what = 'all') => {
   const ses = session.defaultSession;
   try {
+    // The chrome's localStorage (theme, favorites, settings) lives in the
+    // same localstorage store as websites — snapshot it first so clearing
+    // "site data" doesn't wipe browser state.
+    const wipesStorage = what === 'storage' || what === 'all';
+    let chromeState = {};
+    if (wipesStorage && mainWindow && !mainWindow.isDestroyed()) {
+      chromeState = await mainWindow.webContents.executeJavaScript(
+        `JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('browser-'))))`
+      ).then(s => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } })
+       .catch(() => ({}));
+    }
     if (what === 'cache' || what === 'all') await ses.clearCache();
     if (what === 'cookies' || what === 'all') {
       await ses.clearStorageData({ storages: ['cookies'] });
     }
-    if (what === 'storage' || what === 'all') {
+    if (wipesStorage) {
       await ses.clearStorageData({
         storages: ['localstorage', 'indexeddb', 'serviceworkers', 'cachestorage', 'websql', 'filesystem']
       });
+      const stateJson = JSON.stringify(chromeState);
+      if (mainWindow && !mainWindow.isDestroyed() && stateJson !== '{}') {
+        await mainWindow.webContents.executeJavaScript(
+          `(() => { const d = ${stateJson}; for (const k in d) { try { localStorage.setItem(k, d[k]); } catch (e) {} } })()`
+        ).catch(() => {});
+      }
     }
     return { ok: true };
   } catch (e) {
@@ -3953,9 +3974,15 @@ ipcMain.handle('trust:remove', (_e, host) => {
 
 // Theme: nativeTheme.themeSource drives prefers-color-scheme, so sites
 // that support dark/light adapt when the user toggles the app theme.
+// Persisted in appSettings — the renderer's localStorage copy is wiped
+// by Clear Site Data and only applies after the chrome page loads.
 ipcMain.handle('theme:set', (_e, mode) => {
   if (['light', 'dark', 'system'].includes(mode)) {
     nativeTheme.themeSource = mode;
+    if (appSettings.themeMode !== mode) {
+      appSettings.themeMode = mode;
+      saveAppSettings();
+    }
   }
   return nativeTheme.shouldUseDarkColors;
 });
@@ -4728,6 +4755,11 @@ app.whenReady().then(async () => {
   await ensureBackend();
   loadTrustList();
   loadAppSettings();
+  // Apply the persisted theme before ANY page loads — otherwise early
+  // pages (restored session, startup tabs) render under 'system' and
+  // JS-based dark detection keeps it for the whole session.
+  nativeTheme.themeSource = ['light', 'dark', 'system'].includes(appSettings.themeMode)
+    ? appSettings.themeMode : 'system';
   applyHostResolver();
   // Register as an http(s) handler so Windows offers us in Default Apps and
   // routes links here. Packaged only — dev would register electron.exe.
