@@ -63,7 +63,18 @@ const SAFE_MODE = process.argv.includes('--safe-mode');
 // launches arrive through the single-instance event and open as a tab in
 // the existing window instead of spawning a whole second app.
 function unwrapExternalUrl(raw) {
-  const u = String(raw || '');
+  let u = String(raw || '').trim();
+  // Shell launchers often hand the URL still wrapped in literal quotes;
+  // without stripping them the ^https? test below rejects the link whole.
+  if (u.length > 2 &&
+      ((u.startsWith('"') && u.endsWith('"')) || (u.startsWith("'") && u.endsWith("'")))) {
+    u = u.slice(1, -1);
+  }
+  // .htm/.html file associations arrive as plain paths (we registered the
+  // SecureAIBrowserHTML class) — convert so they open instead of dropping.
+  if (/^[a-z]:[\\/]/i.test(u) || u.startsWith('\\\\')) {
+    return 'file:///' + u.replace(/\\/g, '/');
+  }
   // Windows Widgets/News hardcode microsoft-edge: links — the real URL is
   // either appended after the scheme or inside a uri=/url= param. Without
   // a registered handler Windows shows "Get an app"; we claim the scheme
@@ -87,9 +98,20 @@ function unwrapExternalUrl(raw) {
   return /^https?:\/\//i.test(u) ? u : '';
 }
 function urlFromArgv(argv) {
-  for (let i = argv.length - 1; i > 0; i--) {
+  for (let i = 1; i < argv.length; i++) {
     const u = unwrapExternalUrl(argv[i]);
-    if (u) return u;
+    if (u) {
+      // A shell can split an unquoted URL on '&' into separate argv entries
+      // (`cmd /c start https://x?a=1&b=2`) — reattach trailing fragments so
+      // the full query survives instead of loading a truncated URL.
+      let full = u;
+      for (let j = i + 1; j < argv.length; j++) {
+        const a = String(argv[j]);
+        if (a.startsWith('-') || /[:\\/]/.test(a)) break;
+        full += '&' + a;
+      }
+      return full;
+    }
   }
   return '';
 }
@@ -101,7 +123,16 @@ if (!gotSingleInstanceLock) {
 } else {
   app.on('second-instance', (_e, argv) => {
     const u = urlFromArgv(argv);
-    if (u && typeof createTab === 'function') createTab(u);
+    if (u) {
+      // The window may not exist yet on a racing cold launch — a tab
+      // created before createWindow() is silently lost, so stash it like
+      // a first-instance handoff and let did-finish-load consume it.
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        createTab(u);
+      } else {
+        pendingExternalUrl = u;
+      }
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
