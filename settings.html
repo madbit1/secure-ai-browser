@@ -924,7 +924,7 @@
                     <div class="setting-item">
                         <div>
                             <div class="setting-label">Vault Management</div>
-                            <div class="setting-description">Import, export, and manage vault data. CSV is plain text — KeePassXC and other managers can import it; delete the file afterwards.</div>
+                            <div class="setting-description">Import, export, and manage vault data. Import accepts CSV exports from KeePassXC, Chrome/Edge, Firefox, Bitwarden and LastPass — pick the file or just drag it onto this panel. CSV is plain text — delete the file afterwards.</div>
                         </div>
                         <div>
                             <button class="btn success" onclick="exportVault()">📥 Export</button>
@@ -947,6 +947,9 @@
                 <!-- Password List -->
                 <div class="setting-group" id="passwordListGroup" style="display: none;">
                     <h3>🗝️ Stored Passwords</h3>
+                    <input type="text" id="passwordFilter" class="text-input" placeholder="Filter by title, site or username…"
+                           style="width: 100%; margin-bottom: 8px; box-sizing: border-box;"
+                           oninput="displayPasswordList()">
                     <div id="passwordList" style="max-height: 300px; overflow-y: auto;">
                         <!-- Password entries will be populated here -->
                     </div>
@@ -2248,35 +2251,53 @@
         function displayPasswordList() {
             const passwordList = document.getElementById('passwordList');
             passwordList.innerHTML = '';
-            
+
             if (storedPasswords.length === 0) {
                 passwordList.innerHTML = '<p style="text-align: center; color: var(--text-dim); padding: 20px;">No passwords stored</p>';
                 return;
             }
 
-            storedPasswords.forEach(entry => {
+            const q = (document.getElementById('passwordFilter')?.value || '').trim().toLowerCase();
+            const entries = q
+                ? storedPasswords.filter(e => [e.title, e.url, e.username].some(v => (v || '').toLowerCase().includes(q)))
+                : storedPasswords;
+
+            if (entries.length === 0) {
+                passwordList.innerHTML = `<p style="text-align: center; color: var(--text-dim); padding: 20px;">No matches for "${escapeHtml(q)}"</p>`;
+                return;
+            }
+
+            entries.forEach(entry => {
                 const entryDiv = document.createElement('div');
                 entryDiv.style.cssText = 'border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin: 5px 0; background: var(--surface); color: var(--text);';
 
                 entryDiv.innerHTML = `
-                    <div style="display: flex; justify-content: between; align-items: center;">
-                        <div style="flex: 1;">
-                            <strong>${entry.title}</strong><br>
-                            <small style="color: var(--text-dim);">${entry.username} • ${entry.url}</small><br>
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                        <div style="flex: 1; min-width: 0;">
+                            <strong>${escapeHtml(entry.title)}</strong><br>
+                            <small style="color: var(--text-dim);">${escapeHtml(entry.username)} • ${escapeHtml(entry.url)}</small><br>
                             <small id="pwv-${entry.id}" style="display:none; font-family: Consolas, monospace; color: var(--warning); word-break: break-all;">${escapeHtml(entry.password || '')}</small>
                             <small style="color: var(--text-dim); opacity: 0.7;">Added: ${new Date(entry.created).toLocaleDateString()}</small>
                         </div>
-                        <div style="display: flex; gap: 5px;">
+                        <div style="display: flex; gap: 5px; flex-shrink: 0;">
                             <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="peekStoredPassword('${entry.id}', this)" title="Show/hide password">👁️</button>
-                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="copyPassword('${entry.id}')">📋 Copy</button>
-                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="editPassword('${entry.id}')">✏️ Edit</button>
-                            <button class="btn danger" style="padding: 4px 8px; font-size: 12px;" onclick="deletePassword('${entry.id}')">🗑️ Delete</button>
+                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="copyPassword('${entry.id}')" title="Copy password">📋</button>
+                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="copyUsername('${entry.id}')" title="Copy username">👤</button>
+                            <button class="btn" style="padding: 4px 8px; font-size: 12px;" onclick="editPassword('${entry.id}')" title="Edit">✏️</button>
+                            <button class="btn danger" style="padding: 4px 8px; font-size: 12px;" onclick="deletePassword('${entry.id}')" title="Delete">🗑️</button>
                         </div>
                     </div>
                 `;
-                
+
                 passwordList.appendChild(entryDiv);
             });
+        }
+
+        async function copyUsername(id) {
+            const entry = storedPasswords.find(e => String(e.id) === String(id));
+            if (!entry || !entry.username) { showNotification('No username on this entry', 'info'); return; }
+            await navigator.clipboard.writeText(entry.username);
+            showNotification('Username copied', 'success');
         }
         
         function updateVaultStats() {
@@ -2575,6 +2596,8 @@
         // RFC4180 CSV row splitter — quoted fields may contain commas,
         // quotes (doubled) and newlines.
         function parseCsvRows(text) {
+            text = String(text || '').replace(/^﻿/, ''); // strip UTF-8 BOM — Excel exports break header matching otherwise
+            const delim = text.indexOf(',') < 0 && text.indexOf('\t') >= 0 ? '\t' : ',';
             const rows = [];
             let field = '', row = [], inQ = false;
             for (let i = 0; i < text.length; i++) {
@@ -2585,7 +2608,7 @@
                         else inQ = false;
                     } else field += c;
                 } else if (c === '"') inQ = true;
-                else if (c === ',') { row.push(field); field = ''; }
+                else if (c === delim) { row.push(field); field = ''; }
                 else if (c === '\n' || c === '\r') {
                     if (c === '\r' && text[i + 1] === '\n') i++;
                     row.push(field); field = '';
@@ -2600,11 +2623,14 @@
         // Map a CSV header row to our fields — covers KeePassXC
         // (Group,Title,Username,Password,URL,Notes), Chrome/Edge
         // (name,url,username,password), Firefox (url,username,password,
-        // httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,
-        // timePasswordChanged) and Bitwarden exports.
+        // httpRealm,formActionOrigin,...), Bitwarden (login_uri,
+        // login_username,login_password,totp,...) and LastPass
+        // (url,username,password,extra,name,grouping). Returns
+        // { entries, source } — source names the detected format for
+        // user feedback.
         function csvToEntries(text) {
             const rows = parseCsvRows(text);
-            if (rows.length < 2) return [];
+            if (rows.length < 2) return { entries: [], source: '' };
             const header = rows[0].map(h => h.trim().toLowerCase());
             const col = (...names) => {
                 for (const n of names) {
@@ -2618,16 +2644,111 @@
                 url: col('url', 'website', 'login_uri', 'origin_url', 'formactionorigin'),
                 username: col('username', 'login_username', 'user', 'login', 'email'),
                 password: col('password', 'login_password', 'pass'),
-                notes: col('notes', 'note', 'fields', 'comments')
+                notes: col('notes', 'note', 'fields', 'comments', 'extra'),
+                totp: col('totp', 'login_totp', 'otpauth')
             };
-            if (ci.username < 0 && ci.password < 0) return [];
-            return rows.slice(1).map(r => ({
-                title: r[ci.title] || (ci.url >= 0 ? (r[ci.url] || '').replace(/^https?:\/\//, '').split('/')[0] : '') || 'Untitled',
-                url: ci.url >= 0 ? r[ci.url] || '' : '',
-                username: ci.username >= 0 ? r[ci.username] || '' : '',
-                password: ci.password >= 0 ? r[ci.password] || '' : '',
-                notes: ci.notes >= 0 ? r[ci.notes] || '' : ''
-            })).filter(e => e.username || e.password);
+            if (ci.username < 0 && ci.password < 0) return { entries: [], source: '' };
+            let source = 'CSV';
+            if (header.includes('login_uri')) source = 'Bitwarden';
+            else if (header.includes('formactionorigin') || header.includes('httprealm')) source = 'Firefox';
+            else if (header.includes('extra') && header.includes('grouping')) source = 'LastPass';
+            else if (header.includes('group')) source = 'KeePassXC';
+            else if (header.includes('name') && header.includes('url')) source = 'Chrome/Edge';
+            const entries = rows.slice(1).map(r => {
+                const notes = [ci.notes >= 0 ? r[ci.notes] : '', ci.totp >= 0 && r[ci.totp] ? `TOTP: ${r[ci.totp]}` : '']
+                    .filter(Boolean).join('\n');
+                return {
+                    title: r[ci.title] || (ci.url >= 0 ? (r[ci.url] || '').replace(/^https?:\/\//, '').split('/')[0] : '') || 'Untitled',
+                    url: ci.url >= 0 ? r[ci.url] || '' : '',
+                    username: ci.username >= 0 ? r[ci.username] || '' : '',
+                    password: ci.password >= 0 ? r[ci.password] || '' : '',
+                    notes
+                };
+            }).filter(e => e.username || e.password);
+            return { entries, source };
+        }
+
+        // Parse an import file (JSON export or foreign CSV) into entries +
+        // a human-readable source name. Throws on unreadable input.
+        async function parseImportFile(file, api) {
+            const text = await file.text();
+            let entries = [], source = 'Secure AI Browser export';
+            if (/^\s*\{/.test(text)) {
+                const data = JSON.parse(text);
+                if (!data.passwords || !Array.isArray(data.passwords)) throw new Error('Invalid vault file format');
+                entries = data.passwords.map(entry => ({
+                    title: entry.title || 'Untitled',
+                    url: entry.url || '',
+                    username: entry.username || '',
+                    password: entry.password || '',
+                    created: entry.created || new Date().toISOString()
+                }));
+            } else {
+                ({ entries, source } = csvToEntries(text));
+                if (!entries.length) throw new Error('No logins found — expected a header row like KeePassXC (Title,Username,Password,URL) or Chrome (name,url,username,password)');
+            }
+            // Split new vs duplicate (same url+username already in vault)
+            const existing = ((await api.vaultList?.()) || {}).items || [];
+            const seen = new Set(existing.map(x => `${(x.url || '').toLowerCase()}|${x.username || ''}`));
+            const fresh = [], dups = [];
+            for (const e of entries) {
+                const key = `${(e.url || '').toLowerCase()}|${e.username || ''}`;
+                (seen.has(key) ? dups : fresh).push(e);
+                seen.add(key);
+            }
+            return { fresh, dups, source };
+        }
+
+        // Preview dialog — show what was parsed before committing anything.
+        function showImportPreview({ fresh, dups, source, filename }) {
+            return new Promise(resolve => {
+                const dlg = document.createElement('div');
+                dlg.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;';
+                const sample = fresh.slice(0, 8).map(e =>
+                    `<div style="padding:4px 0;border-bottom:1px solid var(--border);font-size:12px;">
+                        <b>${escapeHtml(e.title)}</b> — ${escapeHtml(e.username)}
+                        <span style="color:var(--text-dim);">${escapeHtml(e.url)}</span>
+                    </div>`).join('');
+                dlg.innerHTML = `
+                    <div style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:20px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,0.5);min-width:420px;max-width:520px;">
+                        <h3 style="margin:0 0 12px 0;">📤 Import logins</h3>
+                        <div style="font-size:13px;margin-bottom:10px;color:var(--text-dim);">
+                            ${escapeHtml(filename)} — detected <b style="color:var(--text);">${escapeHtml(source)}</b>
+                        </div>
+                        <div style="font-size:13px;margin-bottom:10px;">
+                            <b>${fresh.length}</b> new login${fresh.length === 1 ? '' : 's'}
+                            ${dups.length ? `, <b>${dups.length}</b> duplicate${dups.length === 1 ? '' : 's'} will be skipped` : ''}
+                        </div>
+                        <div style="max-height:180px;overflow-y:auto;margin-bottom:14px;">${sample || '<i>No new entries</i>'}${fresh.length > 8 ? `<div style="font-size:12px;color:var(--text-dim);padding:4px 0;">…and ${fresh.length - 8} more</div>` : ''}</div>
+                        <div style="display:flex;gap:8px;justify-content:flex-end;">
+                            <button class="btn" data-act="cancel">Cancel</button>
+                            <button class="btn success" data-act="ok" ${fresh.length ? '' : 'disabled'}>Import ${fresh.length} login${fresh.length === 1 ? '' : 's'}</button>
+                        </div>
+                    </div>`;
+                dlg.querySelector('[data-act="cancel"]').onclick = () => { dlg.remove(); resolve(false); };
+                dlg.querySelector('[data-act="ok"]').onclick = () => { dlg.remove(); resolve(true); };
+                document.body.appendChild(dlg);
+            });
+        }
+
+        async function runVaultImport(file) {
+            const api = window.browserAPI;
+            if (!api || !api.vaultAdd || !api.vaultList) { uiAlert('Vault unavailable'); return; }
+            try {
+                const parsed = await parseImportFile(file, api);
+                const proceed = await showImportPreview({ ...parsed, filename: file.name });
+                if (!proceed) return;
+                let added = 0;
+                for (const entry of parsed.fresh) {
+                    const r = await api.vaultAdd({ ...entry, created: entry.created || new Date().toISOString() });
+                    if (r && r.ok !== false) added++;
+                }
+                await loadPasswordList();
+                updateVaultStats();
+                showNotification(`Imported ${added} login${added === 1 ? '' : 's'}${parsed.dups.length ? ` (${parsed.dups.length} duplicates skipped)` : ''}`, 'success');
+            } catch (err) {
+                uiAlert('Error reading vault file: ' + err.message);
+            }
         }
 
         function importVault() {
@@ -2635,66 +2756,35 @@
                 uiAlert('Please unlock vault first');
                 return;
             }
-            const api = window.browserAPI;
-            if (!api || !api.vaultAdd) {
-                uiAlert('Vault unavailable');
-                return;
-            }
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = '.json,.csv';
+            input.accept = '.json,.csv,.txt,.tsv';
             input.onchange = (e) => {
                 const file = e.target.files[0];
-                if (file) {
-                    const reader = new FileReader();
-                    reader.onload = async (e) => {
-                        try {
-                            const text = String(e.target.result || '');
-                            let entries = [];
-                            if (/^\s*\{/.test(text)) {
-                                const data = JSON.parse(text);
-                                if (data.passwords && Array.isArray(data.passwords)) {
-                                    entries = data.passwords.map(entry => ({
-                                        title: entry.title || 'Untitled',
-                                        url: entry.url || '',
-                                        username: entry.username || '',
-                                        password: entry.password || '',
-                                        created: entry.created || new Date().toISOString()
-                                    }));
-                                } else {
-                                    uiAlert('Invalid vault file format');
-                                    return;
-                                }
-                            } else {
-                                entries = csvToEntries(text);
-                                if (!entries.length) {
-                                    uiAlert('No logins found — expected a header row like KeePassXC (Title,Username,Password,URL) or Chrome (name,url,username,password)');
-                                    return;
-                                }
-                            }
-                            // Skip exact duplicates (same url+username already in vault)
-                            const existing = (await api.vaultList?.()).items || [];
-                            const seen = new Set(existing.map(x => `${(x.url || '').toLowerCase()}|${x.username || ''}`));
-                            let added = 0, skipped = 0;
-                            for (const entry of entries) {
-                                const key = `${(entry.url || '').toLowerCase()}|${entry.username || ''}`;
-                                if (seen.has(key)) { skipped++; continue; }
-                                seen.add(key);
-                                const r = await api.vaultAdd({ ...entry, created: entry.created || new Date().toISOString() });
-                                if (r && r.ok !== false) added++;
-                            }
-                            await loadPasswordList();
-                            updateVaultStats();
-                            showNotification(`Imported ${added} login${added === 1 ? '' : 's'}${skipped ? ` (${skipped} duplicates skipped)` : ''}`, 'success');
-                        } catch (err) {
-                            uiAlert('Error reading vault file: ' + err.message);
-                        }
-                    };
-                    reader.readAsText(file);
-                }
+                if (file) runVaultImport(file);
             };
             input.click();
         }
+
+        // Drag a .csv/.json export anywhere onto the vault section to import.
+        (function wireVaultDrop() {
+            const zone = document.getElementById('vault');
+            if (!zone) return;
+            zone.addEventListener('dragover', e => {
+                if (!vaultUnlocked) return;
+                e.preventDefault();
+                zone.style.outline = '2px dashed var(--accent, #4a9eff)';
+                zone.style.outlineOffset = '-6px';
+            });
+            zone.addEventListener('dragleave', () => { zone.style.outline = ''; });
+            zone.addEventListener('drop', e => {
+                zone.style.outline = '';
+                if (!vaultUnlocked) return;
+                e.preventDefault();
+                const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                if (file) runVaultImport(file);
+            });
+        })();
 
         function showVaultManager() {
             const grp = document.getElementById('passwordListGroup');
