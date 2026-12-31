@@ -440,28 +440,6 @@ function getDtView() {
     if (input.type === 'mouseMove') ipcMain.emit('dt-split-move', _e);
     else if (input.type === 'mouseUp') ipcMain.emit('dt-split-up', _e);
   });
-  // Electron <32 can't serve devtools://theme/colors.css — the frontend's
-  // dark palette lives there, so under a dark host theme the docked panel
-  // renders unset (black-on-black). The light palette has built-in
-  // fallbacks, so pin this view's prefers-color-scheme to light; devtools
-  // keeps its native light theme and stays readable. Re-applied on
-  // dom-ready — frontend navigations can reset emulation state.
-  const undark = () => {
-    try {
-      const dbg = dtView.webContents.debugger;
-      if (!dbg.isAttached()) dbg.attach('1.3');
-      // sendCommand returns a promise — a try/catch alone can't stop an
-      // unhandledRejection when the target closes mid-command.
-      const quiet = p => { if (p && p.catch) p.catch(() => {}); };
-      quiet(dbg.sendCommand('Emulation.setAutoDarkModeOverride', { enabled: false }));
-      quiet(dbg.sendCommand('Emulation.setEmulatedMedia', { features: [
-        { name: 'prefers-color-scheme', value: 'light' }
-      ] }));
-    } catch (e) {}
-  };
-  // Only once the view has a real target — attaching before the frontend
-  // loads closes mid-command.
-  dtView.webContents.on('dom-ready', undark);
   return dtView;
 }
 function getDtSep() {
@@ -509,24 +487,16 @@ function dockDevTools() {
     const top = chromeHeightPx + chromeSheetHeight;
     const dw = dtDockWidth();
     const vh = Math.max(0, h - top);
-    const sep = getDtSep();
-    // addBrowserView only on first attach — this runs per drag-move and
-    // re-adding an owned view churns the compositor every frame. Check each
-    // view independently: a reentrant layout can attach one but not both.
-    if (BrowserWindow.fromWebContents(dtView.webContents) !== mainWindow) {
-      mainWindow.addBrowserView(dtView);
-    }
-    if (BrowserWindow.fromWebContents(sep.webContents) !== mainWindow) {
-      mainWindow.addBrowserView(sep);
-    }
-    sep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
+    // Unconditional re-attach like the original working dock — adding a
+    // view that already belongs to the window is a harmless no-op, and
+    // re-registering it each layout keeps the embedder's frame sizing
+    // honest (the frontend's viewport follows the view's bounds).
+    mainWindow.addBrowserView(dtView);
+    mainWindow.addBrowserView(getDtSep());
+    dtSep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
     dtView.setBounds({ x: w - dw, y: top, width: dw, height: vh });
-    const views = mainWindow.getBrowserViews();
-    if (views.includes(dtView) && views.includes(sep) &&
-        (views[views.length - 1] !== dtView || views[views.length - 2] !== sep)) {
-      mainWindow.setTopBrowserView(sep);  // splitter on top of the page view
-      mainWindow.setTopBrowserView(dtView);
-    }
+    mainWindow.setTopBrowserView(dtSep);  // splitter on top of the page view
+    mainWindow.setTopBrowserView(dtView);
   } finally {
     dtDocking = false;
   }
@@ -603,15 +573,17 @@ ipcMain.handle('user-gesture', (e) => { lastGesture.set(e.sender.id, Date.now())
 const warnDismissed = new Map(); // wc.id -> Set(host)
 
 function attachInputHandlers(wc) {
-  // DevTools opens in Electron's own detached window — the embedded
-  // BrowserView dock kept breaking (Electron <32 can't serve the frontend's
-  // theme stylesheet → black panel; plus reentrant-attach crashes). Native
-  // detach is what upstream tests and what Chrome users expect anyway.
+  // All devtools render into dtView and dock inside the page area.
+  const host = getDtView();
+  wc.setDevToolsWebContents(host.webContents);
   wc.on('devtools-opened', () => {
+    if (dtAttached && dtAttached !== wc && !dtAttached.isDestroyed()) dtAttached.closeDevTools();
     dtAttached = wc;
+    dockDevTools();
   });
   wc.on('devtools-closed', () => {
     if (dtAttached === wc) dtAttached = null;
+    undockDevTools();
   });
   wc.on('before-input-event', (e, input) => {
     if (input.type === 'mouseDown' || input.type === 'keyDown') {
