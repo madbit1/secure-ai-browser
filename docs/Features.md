@@ -22,6 +22,22 @@ Per-tab isolated sessions — Personal, Work, Banking, Shopping, Temporary — F
 
 AES-256-GCM encrypted local vault for credentials and cards. Auto-locks on inactivity. Autofill is click-to-fill only — credentials never enter a page without an explicit click.
 
+**Import:** CSV exports from KeePassXC, Chrome/Edge, Firefox, Bitwarden and LastPass (plus this app's own JSON) — pick the file or drag it onto the vault panel. A preview shows the detected source and new-vs-duplicate counts before anything is written.
+
+**Manage:** searchable entry list — reveal, copy password/username, edit, delete per entry.
+
+**Login handler:** switchable between the built-in vault, a third-party extension (e.g. Bitwarden installed via the extensions panel), or off — capture and fill both honor the choice.
+
+**Passkeys:** WebAuthn works via Windows Hello — passkeys live in Windows, not the vault. Prompts require a real user gesture (spec-correct, same as Chrome) so pages can't fire them at load.
+
+## DevTools
+
+F12 / Ctrl+Shift+I / Ctrl+Shift+J opens DevTools as a panel docked at the right edge of the window — drag the splitter to resize. Requires Dev Mode (Settings → General).
+
+## Appearance
+
+Dark / light / system themes, plus an optional forced dark mode for websites (Chromium auto-dark; Settings → Appearance, takes effect after one restart).
+
 ## Extensions
 
 Loads unpacked Manifest V3 extensions via `session.loadExtension` — open-source extension checkouts (e.g. uBlock Origin source) work directly. Limitations: no popup UI surface, side panels, or `chrome.identity`.

@@ -23,12 +23,15 @@ An Electron-based secure browser with:
 - Recovery key + revocable emailed recovery code + persisted recovery email
 - Optional webhook alert on every unlock/reset attempt (Discord, Telegram, n8n — your endpoint)
 - Separate encrypted card wallet (masked PANs, re-auth per reveal)
+- Import logins from other managers — CSV exports from KeePassXC, Chrome/Edge, Firefox, Bitwarden and LastPass; pick or drag-and-drop the file, preview before commit, duplicates skipped
+- Login handler is switchable: built-in vault, a third-party extension, or off — autofill badges stay out of the way of external managers
 
 **Usability**
 - Gesture-aware popup blocking with an OAuth opener bridge — "Sign in with Google" works, ad popups don't
 - AI auto-tagged favorites: searchable by keyword (title + URL + tags), keyboard-navigable dropdown
 - Hardware acceleration toggle (GPU rasterization / software fallback) + one-press restart
-- Embedded DevTools docking; adaptive toolbar; dark/light/system theming
+- Passkeys/WebAuthn via Windows Hello — gesture-gated so pages can't spam prompts at load
+- Embedded DevTools dock (F12 — right-side panel, draggable splitter); adaptive toolbar; dark/light/system theming + optional forced dark mode on websites
 
 Quick start (Windows)
 ---------------------

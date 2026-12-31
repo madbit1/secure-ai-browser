@@ -1323,7 +1323,8 @@
                             next to the address bar — click it to reset.<br>
                             <b>Find bar:</b> Enter = next match · Shift+Enter = previous · Esc = close.<br>
                             <b>Dev tools:</b> <b>F12</b>, <b>Ctrl+Shift+I</b> or <b>Ctrl+Shift+J</b> —
-                            needs Dev Mode on (Settings → General).
+                            opens as a panel docked on the right of the page; drag its left edge to resize,
+                            press the shortcut again to close. Needs Dev Mode on (Settings → General).
                             All shortcuts can be disabled under Settings → General → Controls &amp; Input.
                         </div>
                     </div>
@@ -1377,7 +1378,9 @@
                             <b>Voting:</b> the 👍/👎 in the safety sheet records whether you feel safe — it helps flag
                             sites the checks missed.<br>
                             <b>🤖 AI warnings:</b> a red AI banner means the local model flagged the page after it loaded —
-                            the safest action is ← Leave.
+                            the safest action is ← Leave. <b>Dismiss</b> hides it for this session;
+                            <b>Trust site</b> stops AI warnings on that domain permanently (a known site, e.g. a
+                            maintenance page, can occasionally look like a redirect scam to a small model).
                         </div>
                     </div>
                 </div>
@@ -1388,12 +1391,23 @@
                         <div class="setting-description" style="line-height:1.7;">
                             <b>Password vault:</b> Settings → Password Vault. Logins are captured when you submit a login
                             form, and a 🔐 badge offers to fill them on your next visit — only while the vault is unlocked.<br>
+                            <b>Import from other managers:</b> Password Vault → 📤 Import — or drag the file onto the
+                            vault panel. Accepts CSV exports from KeePassXC, Chrome/Edge, Firefox, Bitwarden and LastPass,
+                            plus this app's own JSON. You get a preview (source detected, new vs duplicates) before
+                            anything is saved.<br>
+                            <b>Managing entries:</b> 🗂️ Manage lists everything with a live filter box — search by site,
+                            title or username; 👁️ reveals, 📋 copies the password, 👤 copies the username.<br>
+                            <b>Who fills logins:</b> Password Vault → login handler — our vault, a third-party extension
+                            (e.g. Bitwarden) you installed, or nobody. Our badges stay out of the way when an external
+                            manager is chosen.<br>
                             <b>Auto-lock:</b> the vault locks after inactivity (default 10 min — Security → Private Data).
                             The card wallet always locks 3 min after unlock.<br>
                             <b>Card wallet:</b> Settings → Card Wallet — separate password, masked by default, every reveal
                             re-asks the password. Autofill badges on card forms only exist during the 3-min window.<br>
-                            <b>Windows PIN / passkey popups:</b> that's Windows Hello offering your passkey — Cancel falls
-                            back to email+password. The passkey lives in Windows, not in this browser.
+                            <b>Passkeys:</b> supported — sign-in sites prompt through Windows Hello and the passkey lives
+                            in Windows, not in this browser. A real click/keystroke is required before the prompt can
+                            appear (same as Chrome), so pages can't spam it at load — Cancel falls back to
+                            email+password.
                         </div>
                     </div>
                 </div>
