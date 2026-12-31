@@ -1,0 +1,38 @@
+name: Bug report / crash
+description: The browser itself crashed, errored, or misbehaved
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - Browser crashed or closed itself
+        - Browser won't open at all
+        - A feature doesn't work
+        - Vault / passwords problem
+        - Extensions problem
+        - Update problem
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do and what happened?
+      placeholder: Steps to reproduce, if you know them
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Browser version
+      placeholder: e.g. 0.3.31 (shown in Settings → About)
+    validations:
+      required: true
+  - type: textarea
+    id: extras
+    attributes:
+      label: Anything else?
+      placeholder: "Crash details, antivirus running, what you installed recently. Tip: crash reports live in %APPDATA%\secure-ai-browser\Crashpad — mention if one was created."

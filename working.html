@@ -714,6 +714,10 @@
             <button class="vote-btn" id="compatBtn" onclick="toggleCompatMode()" style="margin-left:8px;" title="Relaxes anti-fingerprinting on this site only so anti-bot checks (captcha, Press &amp; Hold) can run — blocklist and scanning stay on">🔧 Compatibility mode</button>
             <span id="compatStatus" style="margin-left:8px;color:var(--text-dim);"></span>
         </div>
+        <div style="margin-top:8px;border-top:1px solid var(--border);padding-top:10px;font-size:12px;">
+            <span style="color:var(--text-dim);">Still broken? </span>
+            <button class="vote-btn" id="reportSiteBtn" onclick="reportBrokenSite()" style="margin-left:8px;" title="File a pre-filled report on GitHub — URL and version are included automatically">📝 Report broken site</button>
+        </div>
         <div style="margin-top:8px;">
             <span id="whyCheck" onclick="document.getElementById('whyCheckBody').style.display=document.getElementById('whyCheckBody').style.display==='none'?'block':'none'">Why do we check this? ▾</span>
             <div id="whyCheckBody">
@@ -1427,10 +1431,27 @@
             else await window.browserAPI.compatEnable(host);
             window.browserAPI.reload();
         }
+        // "Report broken site" — Brave-style: pre-filled GitHub issue form
+        // carrying the active URL + app version so reports arrive actionable.
+        async function reportBrokenSite() {
+            const api = window.browserAPI;
+            if (!api || !api.createTab) return;
+            const url = api.appActiveUrl ? await api.appActiveUrl() : document.getElementById('urlInput').value;
+            const ver = api.appVersion ? await api.appVersion() : '';
+            const q = new URLSearchParams({
+                template: 'site_compatibility.yml',
+                title: `[site]: ${currentHost() || 'page issue'}`,
+                url: url || '',
+                version: ver
+            });
+            api.createTab(`https://github.com/madbit1/secure-ai-browser/issues/new?${q}`);
+        }
         async function refreshCompatBtn() {
             const btn = document.getElementById('compatBtn');
             const st = document.getElementById('compatStatus');
             const host = currentHost();
+            const rb = document.getElementById('reportSiteBtn');
+            if (rb) rb.style.display = host ? '' : 'none';
             if (!btn || !host || !window.browserAPI.compatHas) { if (btn) btn.style.display = 'none'; return; }
             btn.style.display = '';
             const on = await window.browserAPI.compatHas(host);

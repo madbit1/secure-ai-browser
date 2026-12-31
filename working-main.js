@@ -2567,19 +2567,168 @@ function saveChromeExtStore() {
   } catch (e) { /* best effort */ }
 }
 
-// Permissions Electron's extension host cannot provide — MV2/VPN-style
-// add-ons using these can destabilize the whole session on load (RusVPN's
-// proxy + webRequestBlocking took the app down at every startup). Skip
-// loading them and mark the entry so Settings can say why.
-const UNSUPPORTED_EXT_PERMS = ['proxy', 'webRequestBlocking', 'nativeMessaging'];
+// Electron 31's extension host implements a small subset of chrome.* —
+// per its docs: devtools.*, extension, management (read-only), runtime,
+// scripting, storage.local, tabs (sendMessage/reload/executeScript/
+// query/update partial), webRequest (non-blocking). Everything else is
+// provisional at best. We grade manifests instead of a flat allow/deny:
+//   'blocked'  — refuse to load; session-fatal in practice. An MV2 VPN
+//                requesting `proxy` killed the whole app at every startup.
+//   'degraded' — loads, but the listed features will not work.
+//   'ok'       — only supported APIs in use.
+const EXT_PERM_GRADES = {
+  // Session-fatal — refuse to load
+  proxy:             ['blocked', 'chrome.proxy — proxy/VPN control crashed the whole browser session'],
+  vpnProvider:       ['blocked', 'vpnProvider — VPN extensions cannot run in this host'],
+  'networking.config': ['blocked', 'networking.config — network control is not available'],
+  // API not implemented — extension loads, feature does nothing
+  declarativeNetRequest: ['missing', 'declarativeNetRequest — rule-based blocking not supported'],
+  declarativeNetRequestWithHostAccess: ['missing', 'declarativeNetRequest — not supported'],
+  declarativeNetRequestFeedback: ['missing', 'declarativeNetRequest — not supported'],
+  declarativeWebRequest: ['missing', 'declarativeWebRequest — not supported'],
+  declarativeContent: ['missing', 'declarativeContent — not supported'],
+  webRequestBlocking: ['missing', 'request blocking — block/redirect handlers will not intercept'],
+  webRequestFilterResponse: ['missing', 'response filtering — not supported'],
+  identity: ['missing', 'chrome.identity — OAuth sign-in unavailable'],
+  'identity.email': ['missing', 'chrome.identity — OAuth sign-in unavailable'],
+  gcm: ['missing', 'push messaging (GCM) — not supported'],
+  contextMenus: ['missing', 'right-click menu items — not supported'],
+  menus: ['missing', 'right-click menu items — not supported'],
+  notifications: ['missing', 'notifications — not supported'],
+  downloads: ['missing', 'downloads API — not supported'],
+  'downloads.open': ['missing', 'downloads API — not supported'],
+  'downloads.shelf': ['missing', 'downloads API — not supported'],
+  'downloads.ui': ['missing', 'downloads API — not supported'],
+  bookmarks: ['missing', 'bookmarks API — not supported'],
+  history: ['missing', 'history API — not supported'],
+  cookies: ['missing', 'cookies API — not supported'],
+  browsingData: ['missing', 'browsingData API — not supported'],
+  omnibox: ['missing', 'address-bar keyword — not supported'],
+  sidePanel: ['missing', 'side panel — not supported'],
+  offscreen: ['missing', 'offscreen documents — not supported'],
+  userScripts: ['missing', 'userScripts API — not supported'],
+  windows: ['missing', 'windows API — cannot open its own windows'],
+  webNavigation: ['missing', 'webNavigation events — not supported'],
+  alarms: ['missing', 'alarms — scheduled tasks will not fire'],
+  idle: ['missing', 'idle detection — not supported'],
+  pageCapture: ['missing', 'pageCapture — not supported'],
+  tabCapture: ['missing', 'tabCapture — not supported'],
+  topSites: ['missing', 'topSites — not supported'],
+  sessions: ['missing', 'sessions API — not supported'],
+  privacy: ['missing', 'privacy settings control — not supported'],
+  fontSettings: ['missing', 'fontSettings — not supported'],
+  power: ['missing', 'power management — not supported'],
+  platformKeys: ['missing', 'platformKeys — not supported'],
+  certificateProvider: ['missing', 'certificateProvider — not supported'],
+  documentScan: ['missing', 'documentScan — not supported'],
+  tts: ['missing', 'text-to-speech — not supported'],
+  ttsEngine: ['missing', 'text-to-speech — not supported'],
+  wallpaper: ['missing', 'wallpaper — ChromeOS only'],
+  signedInDevices: ['missing', 'signedInDevices — not supported'],
+  'input.ime': ['missing', 'input methods — not supported'],
+  search: ['missing', 'search provider API — not supported'],
+  contentSettings: ['missing', 'contentSettings — not supported'],
+  dns: ['missing', 'DNS resolution API — not supported'],
+  mdns: ['missing', 'mDNS — not supported'],
+  processes: ['missing', 'processes API — not supported'],
+  nativeMessaging: ['missing', 'nativeMessaging — cannot launch native helper apps'],
+  debugger: ['missing', 'chrome.debugger — DevTools protocol attach not supported'],
+  clipboardRead: ['missing', 'clipboard read — not supported'],
+  clipboardWrite: ['missing', 'clipboard write — not supported'],
+  geolocation: ['missing', 'geolocation API — not supported'],
+  // Firefox-only APIs
+  contextualIdentities: ['missing', 'Firefox containers API — not supported (this browser has its own containers)'],
+  find: ['missing', 'find-in-page API — not supported'],
+  pkcs11: ['missing', 'PKCS#11 — not supported'],
+  tabHide: ['missing', 'tab hiding — not supported'],
+  browserSettings: ['missing', 'browserSettings — not supported'],
+  captivePortal: ['missing', 'captivePortal — not supported'],
+  trialml: ['missing', 'Firefox ML — not supported'],
+  telemetry: ['missing', 'telemetry — not supported'],
+  mozillaAddons: ['missing', 'Mozilla-internal API — not supported'],
+  geckoProfiler: ['missing', 'Gecko profiler — not supported'],
+  activityLog: ['missing', 'activityLog — not supported'],
+  theme: ['missing', 'theme API — use this browser\'s own theme settings'],
+  fileSystemProvider: ['missing', 'fileSystemProvider — ChromeOS only'],
+  fileBrowserHandler: ['missing', 'fileBrowserHandler — ChromeOS only'],
+  'accessibilityFeatures.read': ['missing', 'accessibilityFeatures — not supported'],
+  'accessibilityFeatures.modify': ['missing', 'accessibilityFeatures — not supported'],
+  'system.cpu': ['missing', 'system.cpu — not supported'],
+  'system.display': ['missing', 'system.display — not supported'],
+  'system.memory': ['missing', 'system.memory — not supported'],
+  'system.storage': ['missing', 'system.storage — not supported'],
+  'enterprise.deviceAttributes': ['missing', 'enterprise API — not supported'],
+  'enterprise.hardwarePlatform': ['missing', 'enterprise API — not supported'],
+  'enterprise.platformKeys': ['missing', 'enterprise API — not supported'],
+  // Partially implemented — loads, works partly
+  management: ['partial', 'management — read-only (getAll/get only; cannot enable or launch)'],
+  // Supported outright — the fine print (storage.local only, tabs
+  // query/update partial) lives in the compat guide, not a badge.
+  storage: ['ok', ''],
+  tabs: ['ok', ''],
+  unlimitedStorage: ['ok', ''],
+  activeTab: ['ok', ''],
+  scripting: ['ok', ''],
+  webRequest: ['ok', ''],
+  background: ['ok', ''],
+  devtools: ['ok', ''],
+  'browserSettings.zoom': ['ok', '']
+};
+
+const EXT_HOST_PAT = /^(https?|wss?|ftp|file|moz-extension|chrome-extension|about|data|resource|chrome|edge):|^\*|^<all_urls>$/i;
+
+// Grade a manifest-shaped object: {permissions, host_permissions,
+// manifest_version, action/browser_action/...}. Works on a parsed manifest
+// file AND on AMO search results (permissions-only pseudo-manifest).
+function chromeExtCompatGrade(man) {
+  const notes = [];
+  let level = 'ok';
+  const bump = l => { if (l === 'blocked' || (l === 'degraded' && level !== 'blocked')) level = l; };
+  const perms = (man.permissions || []).concat(man.host_permissions || [])
+    .filter(p => !EXT_HOST_PAT.test(p));
+  const seen = new Set();
+  for (const p of perms) {
+    const g = EXT_PERM_GRADES[p];
+    if (!g || seen.has(g[1])) continue;
+    seen.add(g[1]);
+    if (g[0] === 'blocked') { bump('blocked'); notes.push(`⛔ ${g[1]}`); }
+    else if (g[0] === 'missing') { bump('degraded'); notes.push(`✖ ${g[1]}`); }
+    else if (g[0] === 'partial') { bump('degraded'); notes.push(`◐ ${g[1]}`); }
+  }
+  // Manifest features without a matching permission
+  if (man.manifest_version === 2) {
+    bump('degraded');
+    notes.push('◐ Manifest V2 — deprecated format; some APIs behave differently');
+  }
+  if (man.action || man.browser_action || man.page_action) {
+    bump('degraded');
+    notes.push('✖ toolbar popup button — this browser has no extension toolbar, its popup cannot open');
+  }
+  if (man.declarative_net_request) { bump('degraded'); notes.push('✖ declarativeNetRequest ruleset — not supported'); }
+  if (man.omnibox) { bump('degraded'); notes.push('✖ address-bar keyword — not supported'); }
+  if (man.chrome_url_overrides) { bump('degraded'); notes.push('✖ page overrides (new tab, history) — not supported'); }
+  if (man.sidebar_action) { bump('degraded'); notes.push('✖ sidebar — not supported'); }
+  if (man.options_ui || man.options_page) {
+    bump('degraded'); notes.push('◐ has its own options page — no entry point in this UI');
+  }
+  return { level, notes };
+}
+
+function chromeExtManifest(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')); }
+  catch (e) { return null; }
+}
 
 function chromeExtIncompatible(dir) {
-  try {
-    const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-    const perms = (man.permissions || []).concat(man.host_permissions || []);
-    const bad = perms.filter(p => UNSUPPORTED_EXT_PERMS.includes(p));
-    return bad.length ? `needs ${bad.join(', ')} — not supported by this browser's extension host` : null;
-  } catch (e) { return null; }
+  const man = chromeExtManifest(dir);
+  if (!man) return null;
+  const r = chromeExtCompatGrade(man);
+  return r.level === 'blocked' ? r.notes[0].replace(/^⛔ /, '') : null;
+}
+
+function chromeExtReport(dir) {
+  const man = chromeExtManifest(dir);
+  return man ? chromeExtCompatGrade(man) : { level: 'ok', notes: [] };
 }
 
 async function loadChromeExtensionsInto(ses) {
@@ -2649,8 +2798,9 @@ function chromeMatchToRegExp(p) {
 ipcMain.handle('ext:listChrome', () =>
   chromeExtensions.map(({ id, name, version, path: p, missing, enabled, incompatible }) => {
     const info = chromeExtManifestInfo(p);
+    const compat = chromeExtReport(p);
     return { id, name, version, path: p, missing: !!missing, enabled: enabled !== false,
-      incompatible: incompatible || null,
+      incompatible: incompatible || null, compat,
       matches: info.matches, permissions: info.permissions };
   }));
 
@@ -2669,7 +2819,7 @@ ipcMain.handle('ext:testChrome', (_e, { id, url }) => {
     : (patterns.length ? urlFromMatchGlob(patterns[0]) : 'https://example.com/');
   const matched = patterns.length ? patterns.some(p => chromeMatchToRegExp(p).test(testUrl)) : null;
   return {
-    ok: true, url: testUrl, loaded, matched, patterns,
+    ok: true, url: testUrl, loaded, matched, patterns, compat: chromeExtReport(stored.path),
     note: !loaded ? 'Not loaded — it is disabled or failed to load'
       : matched === null ? 'Loaded — it declares no content scripts (background/service-worker extension)'
       : matched ? `Loaded — its content scripts would be injected on ${testUrl}`
@@ -2723,16 +2873,26 @@ ipcMain.handle('amo:search', async (_e, { query, page }) => {
     return {
       ok: true,
       count: r.data.count || 0,
-      results: (r.data.results || []).map(a => ({
-        slug: a.slug,
-        name: (a.name && (a.name['en-US'] || a.name.en_US)) || a.slug,
-        summary: (a.summary && (a.summary['en-US'] || a.summary.en_US)) || '',
-        icon: a.icon_url || '',
-        rating: Math.round(((a.ratings && a.ratings.average) || 0) * 10) / 10,
-        users: a.average_daily_users || 0,
-        version: (a.current_version && a.current_version.version) || '',
-        fileUrl: (a.current_version && a.current_version.file && a.current_version.file.url) || ''
-      })).filter(a => a.fileUrl)
+      results: (r.data.results || []).map(a => {
+        const f = (a.current_version && a.current_version.file) || {};
+        // Grade from the permissions the API exposes — full manifest-level
+        // checks run at install time before load.
+        const compat = chromeExtCompatGrade({
+          permissions: f.permissions || [],
+          host_permissions: f.host_permissions || []
+        });
+        return {
+          slug: a.slug,
+          name: (a.name && (a.name['en-US'] || a.name.en_US)) || a.slug,
+          summary: (a.summary && (a.summary['en-US'] || a.summary.en_US)) || '',
+          icon: a.icon_url || '',
+          rating: Math.round(((a.ratings && a.ratings.average) || 0) * 10) / 10,
+          users: a.average_daily_users || 0,
+          version: (a.current_version && a.current_version.version) || '',
+          fileUrl: f.url || '',
+          compat
+        };
+      }).filter(a => a.fileUrl)
     };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };

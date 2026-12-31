@@ -982,6 +982,15 @@
                                onkeydown="if(event.key==='Enter')amoSearch(1)">
                         <button class="btn" onclick="amoSearch(1)">Search</button>
                     </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div class="setting-label">✅ Recommended — verified compatible</div>
+                        <div class="setting-description" style="margin-top:4px;">
+                            These declare only APIs this browser's extension host implements — checked against
+                            their live manifests. Anything else shows a badge: ⚠️ partial (some features won't
+                            work) or ⛔ blocked (needs APIs that can destabilize the browser — install is refused).
+                        </div>
+                        <div id="amoRecommended" style="margin-top:8px;"></div>
+                    </div>
                     <div id="amoResults"></div>
                     <div id="amoPager" style="margin-top:8px;text-align:center;"></div>
                 </div>
@@ -1349,6 +1358,7 @@
                             <b>Wiki &amp; docs:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/wiki')">github.com/madbit1/secure-ai-browser/wiki</a>
                             <span class="setting-description">(falls back to <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/tree/main/docs')">docs/ in the repo</a> until the wiki is initialized)</span><br>
                             <b>Source code:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser')">github.com/madbit1/secure-ai-browser</a><br>
+                            <b>Report a problem:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/secure-ai-browser/issues/new/choose')">file a bug report or broken-site report on GitHub</a> <span class="setting-description">(crash dumps, if any: %APPDATA%\secure-ai-browser\Crashpad)</span><br>
                             <b>Privacy policy:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://privacy')">secure://privacy</a> <span class="setting-description">(built in — themed, works offline)</span><br>
                             <b>Support the project:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('secure://donate')">Donate / GitHub Sponsors</a><br>
                             <b>Brand:</b> <a style="color:var(--accent);cursor:pointer;" onclick="openAboutLink('https://github.com/madbit1/stylish-future-technologies')">Stylish Future Technologies</a>
@@ -2735,6 +2745,7 @@
                         <div style="font-weight:600">${escapeHtml(ext.name || ext.id)} <span class="setting-description">v${escapeHtml(ext.version || '?')}</span></div>
                         <div class="setting-description">${escapeHtml(ext.path)}${ext.missing ? ' — folder not found (not loaded)' : ''}</div>
                         ${ext.incompatible ? `<div class="setting-description" style="color:var(--danger);">⚠️ Incompatible — ${escapeHtml(ext.incompatible)}</div>` : ''}
+                        ${!ext.incompatible && ext.compat && ext.compat.level === 'degraded' ? `<div class="setting-description" style="color:var(--warning);" title="${escapeHtml(ext.compat.notes.join('\n'))}">⚠️ Partial support — ${escapeHtml(ext.compat.notes[0].replace(/^[◐✖⛔] /, ''))}${ext.compat.notes.length > 1 ? ` (+${ext.compat.notes.length - 1} more)` : ''}</div>` : ''}
                         <div class="setting-description">${ext.matches && ext.matches.length ? 'Runs on: ' + escapeHtml(ext.matches.join(', ')) : 'No content scripts — background-only'}${ext.enabled === false ? ' — currently OFF' : ''}${ext.permissions && ext.permissions.length ? ' · wants: ' + escapeHtml(ext.permissions.join(', ')) : ''}</div>
                     </div>
                     <button class="btn" data-act="test">Test</button>
@@ -2763,6 +2774,20 @@
         // --- Extension store: Firefox Add-ons (AMO) ---
         let amoLastQuery = '';
 
+        // Compatibility badge for store results + installed rows.
+        // Level comes from grading the extension's declared permissions
+        // against what Electron's extension host implements.
+        function compatBadgeHtml(compat) {
+            if (!compat || compat.level === 'ok') {
+                return '<div class="setting-description" style="color:var(--success);">✅ Compatible — uses only supported APIs</div>';
+            }
+            const title = escapeHtml((compat.notes || []).join('\n'));
+            if (compat.level === 'blocked') {
+                return `<div class="setting-description" style="color:var(--danger);" title="${title}">⛔ Won't work here — ${escapeHtml((compat.notes[0] || '').replace(/^[◐✖⛔] /, ''))}</div>`;
+            }
+            return `<div class="setting-description" style="color:var(--warning);" title="${title}">⚠️ Partial — ${escapeHtml((compat.notes[0] || '').replace(/^[◐✖⛔] /, ''))}${compat.notes.length > 1 ? ` (+${compat.notes.length - 1} more)` : ''}</div>`;
+        }
+
         async function amoSearch(page) {
             const api = window.browserAPI;
             const box = document.getElementById('amoSearchBox');
@@ -2787,8 +2812,9 @@
                         <div style="font-weight:600">${escapeHtml(a.name)} <span class="setting-description">v${escapeHtml(a.version)}</span></div>
                         <div class="setting-description" style="white-space:normal;">${escapeHtml(a.summary)}</div>
                         <div class="setting-description">⭐ ${a.rating} · ${a.users.toLocaleString()} users</div>
+                        ${a.compat ? compatBadgeHtml(a.compat) : ''}
                     </div>
-                    <button class="btn" style="flex:0 0 auto;">Install</button>`;
+                    <button class="btn" style="flex:0 0 auto;" ${a.compat && a.compat.level === 'blocked' ? 'disabled title="Won\'t work here"' : ''}>${a.compat && a.compat.level === 'blocked' ? "Won't work" : 'Install'}</button>`;
                 row.querySelector('button').onclick = (e) => amoInstall(a, e.target);
                 res.appendChild(row);
             });
@@ -2802,6 +2828,51 @@
                     (cur < pages ? `<a style="${link}margin-left:8px;" onclick="amoSearch(${cur + 1})"> Next ›</a>` : '');
             }
         }
+
+        // Manifests verified against this host's supported API set — every
+        // one declares only APIs Electron 31 implements (content scripts +
+        // storage + tabs + runtime). Shopping trackers deliberately excluded.
+        const AMO_RECOMMENDED = [
+            { slug: 'sponsorblock', name: 'SponsorBlock', why: 'skips sponsor segments in YouTube videos' },
+            { slug: 'enhancer-for-youtube', name: 'Enhancer for YouTube', why: 'playback tweaks, themes, ad-controls for YouTube' },
+            { slug: 'youtube-nonstop', name: 'YouTube NonStop', why: 'stops YouTube\'s "still watching?" pause' },
+            { slug: 'stylus', name: 'Stylus', why: 'custom CSS themes for any site' },
+            { slug: 'nightowl', name: 'Night Owl', why: 'automatic dark mode for every site' },
+            { slug: 'steam-database', name: 'SteamDB', why: 'game info + price history on Steam pages' },
+            { slug: 'old-layout-for-facebook', name: 'Old Layout for Facebook', why: 'restores the classic Facebook layout' }
+        ];
+
+        function renderAmoRecommended() {
+            const box = document.getElementById('amoRecommended');
+            if (!box) return;
+            box.innerHTML = '';
+            AMO_RECOMMENDED.forEach(rec => {
+                const row = document.createElement('div');
+                row.className = 'password-item';
+                row.innerHTML = `
+                    <div style="flex:1;min-width:0;">
+                        <div style="font-weight:600">${escapeHtml(rec.name)}</div>
+                        <div class="setting-description">${escapeHtml(rec.why)}</div>
+                    </div>
+                    <button class="btn" style="flex:0 0 auto;">Get</button>`;
+                row.querySelector('button').onclick = async (e) => {
+                    const btn = e.target;
+                    btn.disabled = true; btn.textContent = '…';
+                    // Find the live listing by slug — gives us icon, version,
+                    // file URL and the compat badge for one extra API call.
+                    const r = await window.browserAPI.amoSearch(rec.slug, 1);
+                    const hit = r.ok && r.results.find(x => x.slug === rec.slug);
+                    if (!hit) {
+                        btn.disabled = false; btn.textContent = 'Get';
+                        uiAlert(`Couldn't find "${rec.name}" on addons.mozilla.org — try searching manually.`);
+                        return;
+                    }
+                    amoInstall(hit, btn);
+                };
+                box.appendChild(row);
+            });
+        }
+        renderAmoRecommended();
 
         async function amoInstall(a, btn) {
             const api = window.browserAPI;

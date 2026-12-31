@@ -1,0 +1,46 @@
+name: Broken website
+description: A site doesn't work or displays incorrectly in Secure AI Browser
+title: "[site]: "
+labels: ["site-compatibility", "triage"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: Website URL
+      description: The page that didn't work
+      placeholder: https://example.com/page
+    validations:
+      required: true
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What kind of problem?
+      options:
+        - Page doesn't load at all
+        - Page loads but looks wrong / layout broken
+        - Login or captcha fails
+        - Buttons or forms don't work
+        - Video or audio doesn't play
+        - Site detects the browser and blocks it
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+      placeholder: What does the same page do in another browser?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Browser version
+      placeholder: e.g. 0.3.31 (shown in Settings → About)
+    validations:
+      required: true
+  - type: textarea
+    id: extras
+    attributes:
+      label: Anything else?
+      placeholder: Extensions installed, Tor on/off, Compatibility mode tried?, error messages shown…
