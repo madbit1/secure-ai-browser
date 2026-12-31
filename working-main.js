@@ -62,9 +62,34 @@ const SAFE_MODE = process.argv.includes('--safe-mode');
 // entry. The first instance picks it up after session restore; later
 // launches arrive through the single-instance event and open as a tab in
 // the existing window instead of spawning a whole second app.
+function unwrapExternalUrl(raw) {
+  const u = String(raw || '');
+  // Windows Widgets/News hardcode microsoft-edge: links — the real URL is
+  // either appended after the scheme or inside a uri=/url= param. Without
+  // a registered handler Windows shows "Get an app"; we claim the scheme
+  // (packaged builds) and unwrap to the http(s) destination.
+  if (/^microsoft-edge:/i.test(u)) {
+    const direct = u.replace(/^microsoft-edge:/i, '');
+    if (/^https?:\/\//i.test(direct)) return direct;
+    try {
+      const q = new URL(u);
+      for (const k of ['uri', 'url', 'u']) {
+        const v = q.searchParams.get(k);
+        if (v && /^https?:\/\//i.test(v)) return v;
+      }
+    } catch (e) { /* malformed */ }
+    const m = u.match(/https?%3A%2F%2F[^\s&"']+/i);
+    if (m) {
+      try { return decodeURIComponent(m[0]); } catch (e) { /* malformed */ }
+    }
+    return '';
+  }
+  return /^https?:\/\//i.test(u) ? u : '';
+}
 function urlFromArgv(argv) {
   for (let i = argv.length - 1; i > 0; i--) {
-    if (/^https?:\/\//i.test(argv[i])) return argv[i];
+    const u = unwrapExternalUrl(argv[i]);
+    if (u) return u;
   }
   return '';
 }
@@ -1308,7 +1333,10 @@ function createTab(url = '', container = 'default') {
         overrideBrowserWindowOptions: { fullscreenable: false }
       };
     }
-    if (/^https?:/i.test(url)) createTab(url);
+    if (/^microsoft-edge:/i.test(url)) {
+      const real = unwrapExternalUrl(url);
+      if (real) createTab(real);
+    } else if (/^https?:/i.test(url)) createTab(url);
     return { action: 'deny' }; // Deny the new window, we created a tab instead
   });
 
@@ -1406,6 +1434,17 @@ function createTab(url = '', container = 'default') {
       e.preventDefault();
       if (view.webContents.canGoBack()) view.webContents.goBack();
       else loadHomeInView(view);
+      return;
+    }
+    if (/^microsoft-edge:/i.test(navUrl)) {
+      // A microsoft-edge: link clicked in-page — unwrap the real URL here
+      // instead of letting Chromium hand the scheme to the OS.
+      e.preventDefault();
+      const real = unwrapExternalUrl(navUrl);
+      if (real) {
+        navApproved.add(real);
+        view.webContents.loadURL(real);
+      }
       return;
     }
     if (!/^https?:/i.test(navUrl)) return; // internal/data URLs pass
@@ -4338,6 +4377,9 @@ app.whenReady().then(async () => {
     try {
       app.setAsDefaultProtocolClient('http');
       app.setAsDefaultProtocolClient('https');
+      // Windows Widgets/News hardcode microsoft-edge: links regardless of
+      // the default browser — claiming the scheme routes them here.
+      app.setAsDefaultProtocolClient('microsoft-edge');
     } catch (e) { /* registry write best-effort */ }
   }
   loadExtensions();
