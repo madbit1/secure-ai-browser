@@ -112,7 +112,8 @@ const browserAPI = {
   voteCast: (domain, vote) => ipcRenderer.invoke('vote:cast', { domain, vote }),
   appGetSettings: () => ipcRenderer.invoke('app:get-settings'),
   donorStatus: () => ipcRenderer.invoke('donor:status'),
-  appRelaunch: () => ipcRenderer.invoke('app:relaunch'),
+  appRelaunch: (flags) => ipcRenderer.invoke('app:relaunch', flags),
+  appSafeMode: () => ipcRenderer.invoke('app:safe-mode'),
   appActiveUrl: () => ipcRenderer.invoke('app:active-url'),
   // Save-password prompt: chrome shows the consent bar, decides flow back
   passwordSaveDecide: (id, action, secret) =>

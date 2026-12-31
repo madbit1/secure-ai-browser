@@ -601,6 +601,43 @@
                         <input type="number" id="vaultLockMin" min="1" max="120" value="10" style="width:70px;" onchange="setVaultLock(this.value)">
                     </div>
                 </div>
+                <div class="setting-group">
+                    <h3>🧹 Cleanup &amp; Repair</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Deep cache clean</div>
+                            <div class="setting-description">Deletes the volatile Chromium state that can corrupt when the browser is killed mid-write — caches, shader caches, session storage, saved preferences. Keeps vault, favorites, history, cookies, extensions. The browser restarts itself to do it safely.</div>
+                        </div>
+                        <button class="btn" onclick="repairRestart('--cleanup-cache', 'Clear all cached browser state and restart?')">Clean &amp; restart</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">🛡️ Safe Mode</div>
+                            <div class="setting-description">Restarts with <b>all extensions and the fingerprint shield disabled</b>. Use it when an extension crashes the browser or a site's verification loops — if it's fine in Safe Mode, an extension or the shield is the cause. Restart again normally to come back.</div>
+                        </div>
+                        <button class="btn" onclick="repairRestart('--safe-mode', 'Restart in Safe Mode? Extensions and fingerprint shield will be off until you restart normally.')">Restart in Safe Mode</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Disable all extensions</div>
+                            <div class="setting-description">Turns every Chrome-style extension off at once (they stay installed — re-enable the ones you trust). The quickest way out when one of them misbehaves.</div>
+                        </div>
+                        <button class="btn" onclick="disableAllChromeExts()">Disable all</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">⚠️ Reset browser profile</div>
+                            <div class="setting-description">Full factory reset — the entire profile folder is moved aside to <b>secure-ai-browser.reset-backup</b> (vault, favorites, settings, everything — nothing is deleted, restore it manually if needed) and the browser restarts fresh. Last resort before reinstalling.</div>
+                        </div>
+                        <button class="btn btn-danger" onclick="resetProfileFlow()">Reset profile</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Browser won't open at all?</div>
+                            <div class="setting-description">Run <b>REPAIR.bat</b> — it sits next to the installed <b>Secure AI Browser.exe</b> (Program Files → Secure AI Browser). It kills stuck processes, clears volatile state, and disables extensions — no app needed.</div>
+                        </div>
+                    </div>
+                </div>
             </div>
             
             <!-- Tor Settings -->
@@ -1628,6 +1665,34 @@
         async function setVaultLock(min) {
             await window.browserAPI?.vaultSetAutoLock?.(Number(min) || 10);
             showNotification('Vault auto-lock updated', 'info');
+        }
+
+        // --- Cleanup & Repair -------------------------------------------
+        async function repairRestart(flag, msg) {
+            const api = window.browserAPI;
+            if (!api || !api.appRelaunch) { uiAlert('Relaunch unavailable'); return; }
+            if (!(await uiConfirm(msg))) return;
+            await api.appRelaunch([flag]); // app exits and restarts itself
+        }
+
+        async function resetProfileFlow() {
+            const typed = await uiPrompt('This moves the ENTIRE profile aside — vault, favorites, settings, cookies, everything (kept in a backup folder, nothing deleted) — and restarts the browser fresh.\n\nType RESET to continue:', '', false);
+            if (typed === null) return;
+            if (typed.trim().toUpperCase() !== 'RESET') { uiAlert('Cancelled — you must type RESET exactly.'); return; }
+            if (!(await uiConfirm('Last check — reset the profile and restart now?'))) return;
+            await window.browserAPI.appRelaunch(['--reset-profile']);
+        }
+
+        async function disableAllChromeExts() {
+            const api = window.browserAPI;
+            if (!api || !api.extListChrome || !api.extToggleChrome) { uiAlert('Extension controls unavailable'); return; }
+            const exts = await api.extListChrome();
+            const enabled = exts.filter(e => e.enabled !== false);
+            if (!enabled.length) { uiAlert('No enabled Chrome-style extensions.'); return; }
+            if (!(await uiConfirm(`Disable all ${enabled.length} enabled extension(s)? They stay installed.`))) return;
+            for (const e of enabled) await api.extToggleChrome(e.id);
+            await loadChromeExtList();
+            showNotification('All extensions disabled', 'info');
         }
         
         async function toggleTor(toggle) {

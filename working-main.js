@@ -16,6 +16,48 @@ const SmartCookieHandler = require('./smart-cookie-handler.js');
 // anything; it was just reading a different, empty folder.
 app.setPath('userData', path.join(app.getPath('appData'), 'secure-ai-browser'));
 
+// Recovery flags — run here, BEFORE Chromium locks the profile dirs. This
+// is the manual profile-repair we did by hand for "app won't open", now
+// reachable from Settings → Cleanup & Repair:
+//   --cleanup-cache  deletes the volatile state that corrupts on a killed
+//                    write (caches, shader caches, session storage,
+//                    Local State, Preferences*) — keeps everything real
+//   --reset-profile  moves the WHOLE profile aside (vault included —
+//                    nothing is deleted; restore from the .reset-backup dir)
+//   --safe-mode      boots without extensions or the fingerprint shield
+if (process.argv.includes('--reset-profile')) {
+  const ud = app.getPath('userData');
+  const backup = `${ud}.reset-backup`;
+  try { fs.rmSync(backup, { recursive: true, force: true }); } catch (e) { /* stale backup */ }
+  // The process we're relaunching from may still hold profile locks for a
+  // beat — retry the rename before giving up on the reset.
+  for (let i = 0; i < 20 && fs.existsSync(ud); i++) {
+    try {
+      fs.renameSync(ud, backup);
+      console.log('reset-profile: profile moved aside to', backup);
+      break;
+    } catch (e) {
+      if (e && e.code === 'ENOENT') break;
+      if (i === 19) console.error('reset-profile failed:', e);
+      const end = Date.now() + 250; while (Date.now() < end) { /* wait for locks to release */ }
+    }
+  }
+} else if (process.argv.includes('--cleanup-cache')) {
+  try {
+    const ud = app.getPath('userData');
+    for (const d of ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache',
+                     'DawnWebGPUCache', 'Session Storage']) {
+      fs.rmSync(path.join(ud, d), { recursive: true, force: true });
+    }
+    fs.rmSync(path.join(ud, 'Local State'), { force: true });
+    for (const f of fs.existsSync(ud) ? fs.readdirSync(ud) : []) {
+      if (f.startsWith('Preferences')) fs.rmSync(path.join(ud, f), { force: true });
+    }
+    console.log('cleanup-cache: volatile profile state cleared');
+  } catch (e) { console.error('cleanup-cache failed:', e); }
+}
+const SAFE_MODE = process.argv.includes('--safe-mode');
+
 // Default-browser handoff: Windows passes the clicked link as an argv
 // entry. The first instance picks it up after session restore; later
 // launches arrive through the single-instance event and open as a tab in
@@ -186,7 +228,15 @@ function saveAppSettings() {
 
 ipcMain.handle('app:get-version', () => app.getVersion());
 // Clean restart — for settings that only apply at startup (GPU mode, etc.)
-ipcMain.handle('app:relaunch', () => { app.relaunch(); app.exit(0); });
+// Whitelisted restart flags — recovery flows only; the renderer can never
+// pass arbitrary argv through this.
+const RELAUNCH_FLAG_WHITELIST = new Set(['--safe-mode', '--cleanup-cache', '--reset-profile']);
+ipcMain.handle('app:relaunch', (_e, flags) => {
+  const extra = (Array.isArray(flags) ? flags : []).filter(f => RELAUNCH_FLAG_WHITELIST.has(f));
+  app.relaunch({ args: process.argv.slice(1).filter(a => !RELAUNCH_FLAG_WHITELIST.has(a)).concat(extra) });
+  app.exit(0);
+});
+ipcMain.handle('app:safe-mode', () => SAFE_MODE);
 // Settings/tools pages run in a separate BrowserView — they can't reach the
 // chrome's DOM, so the active tab's URL has to come from here.
 ipcMain.handle('app:active-url', () =>
@@ -776,7 +826,7 @@ function compatHas(hostname) {
 // navigation's host is in compat mode — no async race with page scripts.
 // "Skip" also covers the global antiFingerprint toggle being off.
 ipcMain.on('fp-shield:check', (e, hostname) => {
-  e.returnValue = !appSettings.antiFingerprint || compatHas(hostname);
+  e.returnValue = !appSettings.antiFingerprint || SAFE_MODE || compatHas(hostname);
 });
 
 ipcMain.handle('compat:list', () => [...compatHosts]);
@@ -2428,6 +2478,7 @@ function secxGlobToRegExp(glob) {
 
 function loadExtensions() {
   extensions = [];
+  if (SAFE_MODE) return; // safe mode: skip .secx extension code too
   try {
     const dir = extensionsDir();
     fs.mkdirSync(dir, { recursive: true });
@@ -2577,7 +2628,14 @@ function saveChromeExtStore() {
 //   'degraded' — loads, but the listed features will not work.
 //   'ok'       — only supported APIs in use.
 const EXT_PERM_GRADES = {
-  // Session-fatal — refuse to load
+  // Session-fatal — refuse to load. Verified by bisection: an extension
+  // merely DECLARING webRequest wires request handling onto the session,
+  // which conflicts with this app's own webRequest handlers (kill switch,
+  // blocklist, cookie rules) and takes the whole browser down ~300ms
+  // after the window loads. proxy-family is the same network-hook class.
+  webRequest:        ['blocked', 'chrome.webRequest — conflicts with this browser\'s own request pipeline (kill switch, blocklist) and crashes the session'],
+  webRequestBlocking: ['blocked', 'blocking webRequest — conflicts with this browser\'s own request pipeline and crashes the session'],
+  webRequestFilterResponse: ['blocked', 'response filtering — conflicts with this browser\'s own request pipeline and crashes the session'],
   proxy:             ['blocked', 'chrome.proxy — proxy/VPN control crashed the whole browser session'],
   vpnProvider:       ['blocked', 'vpnProvider — VPN extensions cannot run in this host'],
   'networking.config': ['blocked', 'networking.config — network control is not available'],
@@ -2587,8 +2645,6 @@ const EXT_PERM_GRADES = {
   declarativeNetRequestFeedback: ['missing', 'declarativeNetRequest — not supported'],
   declarativeWebRequest: ['missing', 'declarativeWebRequest — not supported'],
   declarativeContent: ['missing', 'declarativeContent — not supported'],
-  webRequestBlocking: ['missing', 'request blocking — block/redirect handlers will not intercept'],
-  webRequestFilterResponse: ['missing', 'response filtering — not supported'],
   identity: ['missing', 'chrome.identity — OAuth sign-in unavailable'],
   'identity.email': ['missing', 'chrome.identity — OAuth sign-in unavailable'],
   gcm: ['missing', 'push messaging (GCM) — not supported'],
@@ -2669,7 +2725,6 @@ const EXT_PERM_GRADES = {
   unlimitedStorage: ['ok', ''],
   activeTab: ['ok', ''],
   scripting: ['ok', ''],
-  webRequest: ['ok', ''],
   background: ['ok', ''],
   devtools: ['ok', ''],
   'browserSettings.zoom': ['ok', '']
@@ -2732,6 +2787,7 @@ function chromeExtReport(dir) {
 }
 
 async function loadChromeExtensionsInto(ses) {
+  if (SAFE_MODE) return; // safe mode: no extension code runs at all
   for (const stored of chromeExtensions) {
     if (stored.enabled === false) continue;
     const why = chromeExtIncompatible(stored.path);
