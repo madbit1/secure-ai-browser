@@ -1784,12 +1784,17 @@ function createTab(url = '', container = 'default') {
     const u = view.webContents.getURL();
     if (!/^https?:/i.test(u)) return;
     view.webContents.insertCSS(`
-      * { scrollbar-width: thin !important; scrollbar-color: rgba(128,128,128,.55) transparent !important; }
+      * { scrollbar-width: thin !important; scrollbar-color: rgba(128,128,128,.6) transparent !important; }
       ::-webkit-scrollbar { width: 8px !important; height: 8px !important; }
       ::-webkit-scrollbar-track { background: transparent !important; }
-      ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.55) !important; border-radius: 4px !important; border: 2px solid transparent !important; background-clip: padding-box !important; }
-      ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.8) !important; }
+      ::-webkit-scrollbar-thumb { background: rgba(128,128,128,.6) !important; border-radius: 4px !important; border: 2px solid transparent !important; background-clip: padding-box !important; }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,.85) !important; }
       ::-webkit-scrollbar-corner { background: transparent !important; }
+      @media (prefers-color-scheme: dark) {
+        * { scrollbar-color: rgba(150,163,182,.55) transparent !important; }
+        ::-webkit-scrollbar-thumb { background: rgba(150,163,182,.55) !important; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(170,183,202,.85) !important; }
+      }
     `).catch(() => {});
   });
 

@@ -8,6 +8,7 @@
             --surface: #161b22;
             --surface-2: #1c2128;
             --border: #30363d;
+            --scrollbar: rgba(140,160,185,.45);
             --text: #c9d1d9;
             --text-dim: #8b949e;
             --accent: #58a6ff;
@@ -20,6 +21,7 @@
             --surface: #ffffff;
             --surface-2: #f0f2f5;
             --border: #d0d7de;
+            --scrollbar: rgba(31,35,40,.32);
             --text: #1f2328;
             --text-dim: #57606a;
             --accent: #0969da;
@@ -337,11 +339,11 @@
         .addr button:hover { border-color: var(--accent); color: var(--accent); }
         .hidden { display: none !important; }
         /* Slim modern scrollbars */
-        * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+        * { scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
         ::-webkit-scrollbar { width: 8px; height: 8px; }
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb {
-            background: var(--border);
+            background: var(--scrollbar);
             border-radius: 4px;
             border: 2px solid transparent;
             background-clip: padding-box;
