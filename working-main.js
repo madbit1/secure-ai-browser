@@ -2678,6 +2678,11 @@ function hostOf(u) {
 }
 
 ipcMain.handle('login:forHost', async (_e, host) => {
+  // Respect Settings → Login handler — 'external'/'off' hands autofill to
+  // an extension (or nobody), so our badges must not appear alongside it.
+  if (appSettings.passwordManager !== 'builtin' || appSettings.autoFill === false) {
+    return { ok: true, items: [] };
+  }
   const res = await (await getVault()).listEntries();
   if (!res.ok) return { ok: false, items: [] };
   const items = res.items
@@ -2687,6 +2692,9 @@ ipcMain.handle('login:forHost', async (_e, host) => {
 });
 
 ipcMain.handle('login:fillData', async (_e, id) => {
+  if (appSettings.passwordManager !== 'builtin' || appSettings.autoFill === false) {
+    return { ok: false, error: 'Password manager off/external' };
+  }
   const res = await (await getVault()).listEntries();
   if (!res.ok) return { ok: false, error: res.error || 'Vault locked' };
   const entry = res.items.find(e => e.id === id);
