@@ -1594,6 +1594,14 @@ function createTab(url = '', container = 'default') {
     if (t && favicons && favicons[0]) { t.favicon = favicons[0]; updateTabsList(); }
   });
   
+  // Anti-bot challenge loops: a verification that can't pass (it probes
+  // the fingerprint the shield deliberately spoofs) reloads the page to
+  // retry. When the same host navigates repeatedly AND carries a known
+  // challenge marker — or just keeps looping — auto-enable Compatibility
+  // mode for it (the same fix the 🛡 panel offers manually), plus for the
+  // challenge iframe's own host when it's a third-party vendor.
+  const challengeNav = { host: '', times: [] };
+
   const onNavigate = (rawUrl) => {
     const newUrl = internalPageUrl(rawUrl);
     const t = tabs.find(x => x.view === view);
@@ -1603,6 +1611,41 @@ function createTab(url = '', container = 'default') {
 
     // Real-time threat analysis — http(s) sites only, not internal pages
     if (/^https?:/i.test(newUrl)) scanWebsiteForThreats(newUrl, view.webContents);
+
+    if (/^https?:/i.test(newUrl) && appSettings.antiFingerprint !== false && !SAFE_MODE) {
+      const h = hostOf(newUrl);
+      const now = Date.now();
+      if (h !== challengeNav.host) { challengeNav.host = h; challengeNav.times = []; }
+      challengeNav.times.push(now);
+      challengeNav.times = challengeNav.times.filter(x => now - x < 30000);
+      const loops = challengeNav.times.length;
+      if (loops >= 3 && !compatHas(h)) {
+        setTimeout(() => {
+          view.webContents.executeJavaScript(`(() => {
+            const f = document.querySelector('iframe[src*="challenges.cloudflare"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="perimeterx"],iframe[src*="px-captcha"],iframe[src*="geo.captcha"],iframe[src*="captcha"]');
+            if (f) { try { return new URL(f.src).hostname; } catch (e) {} }
+            return document.querySelector('#challenge-running,[id*="cf-chl"],.challenge-form,script[src*="sucuri"],[class*="challenge-stage"]') ? true : false;
+          })()`).then(chHost => {
+            if (compatHas(h)) return;
+            if (!chHost && loops < 5) return; // loops alone need 5+ to convict
+            const add = hh => {
+              const x = String(hh || '').toLowerCase().replace(/^www\./, '');
+              if (x) compatHosts.add(x);
+            };
+            add(h);
+            if (typeof chHost === 'string') add(chHost);
+            saveCompatHosts();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('sec-event', {
+                kind: 'info', type: 'info',
+                message: `🤖 Bot-check loop on ${h} — Compatibility mode enabled so verification can pass (manage in 🛡 panel)`
+              });
+            }
+            try { view.webContents.reload(); } catch (e) {} // retry unshielded
+          }).catch(() => {});
+        }, 2000);
+      }
+    }
   };
   view.webContents.on('did-navigate', (e, u) => onNavigate(u));
   // In-page (SPA) navigations and redirect chains change the URL without
