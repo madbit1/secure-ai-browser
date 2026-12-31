@@ -444,24 +444,38 @@ function dtDockWidth() {
 }
 // Position the splitter + devtools views over the right of the page area
 // (below the chrome) and shrink the active view to fit beside them.
+// addBrowserView fires window 'resize' synchronously — dtDocked() is
+// already true mid-attach, so the resize handler re-enters this before
+// dtSep exists. Serialize: inner calls are redundant with the outer pass.
+let dtDocking = false;
 function dockDevTools() {
-  if (!dtView || !mainWindow || mainWindow.isDestroyed()) return;
-  const { w, h } = visibleContentSize();
-  const top = chromeHeightPx + chromeSheetHeight;
-  const dw = dtDockWidth();
-  const vh = Math.max(0, h - top);
-  // addBrowserView only on first attach — this runs per drag-move and
-  // re-adding an owned view churns the compositor every frame.
-  if (BrowserWindow.fromWebContents(dtView.webContents) !== mainWindow) {
-    mainWindow.addBrowserView(dtView);
-    mainWindow.addBrowserView(getDtSep());
-  }
-  dtSep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
-  dtView.setBounds({ x: w - dw, y: top, width: dw, height: vh });
-  const views = mainWindow.getBrowserViews();
-  if (views[views.length - 1] !== dtView || views[views.length - 2] !== dtSep) {
-    mainWindow.setTopBrowserView(dtSep);  // splitter on top of the page view
-    mainWindow.setTopBrowserView(dtView);
+  if (!dtView || !mainWindow || mainWindow.isDestroyed() || dtDocking) return;
+  dtDocking = true;
+  try {
+    const { w, h } = visibleContentSize();
+    const top = chromeHeightPx + chromeSheetHeight;
+    const dw = dtDockWidth();
+    const vh = Math.max(0, h - top);
+    const sep = getDtSep();
+    // addBrowserView only on first attach — this runs per drag-move and
+    // re-adding an owned view churns the compositor every frame. Check each
+    // view independently: a reentrant layout can attach one but not both.
+    if (BrowserWindow.fromWebContents(dtView.webContents) !== mainWindow) {
+      mainWindow.addBrowserView(dtView);
+    }
+    if (BrowserWindow.fromWebContents(sep.webContents) !== mainWindow) {
+      mainWindow.addBrowserView(sep);
+    }
+    sep.setBounds({ x: w - dw - DT_SEP_W, y: top, width: DT_SEP_W, height: vh });
+    dtView.setBounds({ x: w - dw, y: top, width: dw, height: vh });
+    const views = mainWindow.getBrowserViews();
+    if (views.includes(dtView) && views.includes(sep) &&
+        (views[views.length - 1] !== dtView || views[views.length - 2] !== sep)) {
+      mainWindow.setTopBrowserView(sep);  // splitter on top of the page view
+      mainWindow.setTopBrowserView(dtView);
+    }
+  } finally {
+    dtDocking = false;
   }
   layoutActiveView();
 }
@@ -1215,14 +1229,16 @@ function layoutActiveView() {
     // navigation fires several layouts in a row (the dock stutter).
     if (dockedW) {
       try {
-        if (dtView.webContents.getOwnerWindow() !== mainWindow) {
+        if (BrowserWindow.fromWebContents(dtView.webContents) !== mainWindow) {
           mainWindow.addBrowserView(dtView);
-          mainWindow.addBrowserView(dtSep);
+          mainWindow.addBrowserView(getDtSep());
           dockDevTools();
-        } else {
+        } else if (dtSep) {
           const views = mainWindow.getBrowserViews();
           if (views[views.length - 1] !== dtView || views[views.length - 2] !== dtSep) {
-            mainWindow.setTopBrowserView(dtSep);
+            if (BrowserWindow.fromWebContents(dtSep.webContents) === mainWindow) {
+              mainWindow.setTopBrowserView(dtSep);
+            }
             mainWindow.setTopBrowserView(dtView);
           }
         }
