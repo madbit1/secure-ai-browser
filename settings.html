@@ -1080,6 +1080,13 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Push Edits to Other Browsers</div>
+                            <div class="setting-description">Applies your <b>current</b> favorites back to Chrome/Edge/Brave/Opera: bookmarks you deleted here are removed there too, and missing ones are added under a "Secure AI Browser" folder on their bar. Close those browsers first — they overwrite their bookmarks file on exit.</div>
+                        </div>
+                        <button class="btn" onclick="pushToBrowsers()">Push</button>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Export Bookmarks</div>
                             <div class="setting-description">Export to HTML file</div>
                         </div>
@@ -3213,6 +3220,29 @@
             localStorage.setItem('browser-favorites', JSON.stringify(favorites));
             renderFavoritesList();
             uiAlert(`Found browsers: ${result.browsers.join(', ') || 'none'}\nImported ${imported} new bookmarks (${result.bookmarks.length - imported - skippedDeleted} already existed${skippedDeleted ? `, ${skippedDeleted} skipped — you deleted them here` : ''}).`);
+        }
+
+        async function pushToBrowsers() {
+            const api = window.browserAPI;
+            if (!api || !api.pushFavoritesToBrowsers) {
+                uiAlert('Push to browsers unavailable in this build');
+                return;
+            }
+            const favorites = getFavorites();
+            const deleted = [...getFavDeleted()];
+            const result = await api.pushFavoritesToBrowsers({ favorites, deleted });
+            if (!result) { uiAlert('Push failed — no response'); return; }
+            if (result.running && result.running.length) {
+                uiAlert(`Close ${result.running.join(', ')} completely first — it rewrites its bookmarks file on exit and would overwrite the push.`);
+                return;
+            }
+            const touched = (result.results || []).filter(r => r.removed || r.added);
+            if (!touched.length) {
+                uiAlert('No Chromium-family browsers needed changes — either none are installed, or they already match your edited list.');
+                return;
+            }
+            uiAlert('Pushed to: ' + touched.map(r => `${r.browser} (−${r.removed} deleted, +${r.added} added)`).join(', ') +
+                '\n\nOriginals backed up as Bookmarks.sab-backup next to each profile.');
         }
 
         async function renderPluginsList() {

@@ -63,6 +63,7 @@ const browserAPI = {
   setChromeOverlay: (on) => ipcRenderer.invoke('chrome-overlay', on),
   chromeHeight: (px) => ipcRenderer.invoke('chrome-height', px),
   importBrowserBookmarks: () => ipcRenderer.invoke('import-browser-bookmarks'),
+  pushFavoritesToBrowsers: (data) => ipcRenderer.invoke('fav:pushToBrowsers', data),
   openDefaultApps: () => ipcRenderer.invoke('open-default-apps'),
   pluginsList: () => ipcRenderer.invoke('plugins:list'),
   blocklistStatus: () => ipcRenderer.invoke('blocklist:status'),

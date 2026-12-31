@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const axios = require('axios');
 const extractZip = require('extract-zip');
 const AIThreatDetector = require('./ai-threat-detector.js');
@@ -3687,7 +3687,116 @@ ipcMain.handle('import-browser-bookmarks', () => {
   return { browsers: found, bookmarks };
 });
 
-// Windows default-app choice is user-controlled since 8.1 (registry hash
+// Push our edited favorites back into installed Chromium-family browsers:
+// tombstoned URLs (deletions here) are pruned from their bookmark tree,
+// and favorites they don't already have land in a "Secure AI Browser"
+// folder on the bar, grouped by our folder names. Browser must be closed —
+// Chromium rewrites Bookmarks on exit and would clobber the edit. The
+// `checksum` field is removed so the file isn't rejected as corrupt, and
+// a .sab-backup copy is made before the first write.
+ipcMain.handle('fav:pushToBrowsers', (_e, payload) => {
+  const deleted = new Set((payload && payload.deleted) || []);
+  const favorites = ((payload && payload.favorites) || [])
+    .filter(f => /^https?:\/\//i.test(f && f.url || ''));
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const browsers = [
+    { name: 'Chrome', proc: 'chrome.exe', dir: path.join(local, 'Google', 'Chrome', 'User Data') },
+    { name: 'Edge', proc: 'msedge.exe', dir: path.join(local, 'Microsoft', 'Edge', 'User Data') },
+    { name: 'Brave', proc: 'brave.exe', dir: path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+    { name: 'Opera', proc: 'opera.exe', dir: path.join(local, 'Opera Software', 'Opera Stable') }
+  ];
+  const chromeEpochNow = () => String((Date.now() + 11644473600000) * 1000);
+
+  const running = [];
+  for (const b of browsers) {
+    if (!fs.existsSync(b.dir)) continue;
+    try {
+      const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${b.proc}`], { encoding: 'utf8', timeout: 5000 });
+      if (out.toLowerCase().includes(b.proc.toLowerCase())) running.push(b.name);
+    } catch (e) { /* tasklist failed — proceed best-effort */ }
+  }
+  if (running.length) return { ok: false, running };
+
+  const results = [];
+  for (const b of browsers) {
+    if (!fs.existsSync(b.dir)) continue;
+    const profileDirs = fs.readdirSync(b.dir)
+      .map(d => path.join(b.dir, d))
+      .filter(p => fs.existsSync(path.join(p, 'Bookmarks')));
+    for (const prof of profileDirs) {
+      const bmPath = path.join(prof, 'Bookmarks');
+      try {
+        const data = JSON.parse(fs.readFileSync(bmPath, 'utf8'));
+        let removed = 0, added = 0;
+        const existing = new Set();
+
+        // Prune tombstoned URLs + collect the keys that remain
+        const prune = node => {
+          if (!node || !Array.isArray(node.children)) return;
+          node.children = node.children.filter(c => {
+            if (c.type === 'url') {
+              const k = favUrlKey(c.url || '');
+              existing.add(k);
+              if (deleted.has(k)) { removed++; return false; }
+            }
+            return true;
+          });
+          node.children.forEach(c => { if (c.type === 'folder') prune(c); });
+        };
+        for (const rootName of ['bookmark_bar', 'other', 'synced']) {
+          prune(data.roots && data.roots[rootName]);
+        }
+
+        // Missing favorites go into a "Secure AI Browser" folder on the bar
+        const missing = favorites.filter(f => {
+          const k = favUrlKey(f.url);
+          return !deleted.has(k) && !existing.has(k);
+        });
+        if (missing.length) {
+          const bar = data.roots && data.roots.bookmark_bar;
+          if (bar && Array.isArray(bar.children)) {
+            let maxId = 0;
+            const scanIds = node => {
+              if (!node) return;
+              const n = parseInt(node.id, 10); if (n > maxId) maxId = n;
+              (node.children || []).forEach(scanIds);
+            };
+            Object.values(data.roots).forEach(scanIds);
+            let sab = bar.children.find(c => c.type === 'folder' && c.name === 'Secure AI Browser');
+            if (!sab) {
+              sab = { type: 'folder', name: 'Secure AI Browser', id: String(++maxId),
+                      guid: crypto.randomUUID(), date_added: chromeEpochNow(),
+                      date_last_used: '0', date_modified: chromeEpochNow(), children: [] };
+              bar.children.push(sab);
+            }
+            const inFolder = new Set((sab.children || []).map(c => favUrlKey(c.url || '')));
+            for (const f of missing) {
+              if (inFolder.has(favUrlKey(f.url))) continue;
+              sab.children.push({ type: 'url', name: f.title || f.url, url: f.url,
+                                  id: String(++maxId), guid: crypto.randomUUID(),
+                                  date_added: chromeEpochNow(), date_last_used: '0',
+                                  date_modified: '0' });
+              inFolder.add(favUrlKey(f.url));
+              added++;
+            }
+            sab.date_modified = chromeEpochNow();
+          }
+        }
+
+        if (removed || added || missing.length === 0) {
+          if (!fs.existsSync(bmPath + '.sab-backup')) fs.copyFileSync(bmPath, bmPath + '.sab-backup');
+          delete data.checksum;
+          const out = JSON.stringify(data, null, 3);
+          fs.writeFileSync(bmPath, out);
+          const bak = bmPath + '.bak';
+          if (fs.existsSync(bak)) fs.writeFileSync(bak, out);
+        }
+        if (removed || added) results.push({ browser: b.name, removed, added });
+      } catch (e) { /* unreadable profile — skip */ }
+    }
+  }
+  return { ok: true, running: [], results };
+});
 // protection) — all we can do is open the Settings page for them.
 ipcMain.handle('open-default-apps', () => {
   shell.openExternal('ms-settings:defaultapps');
