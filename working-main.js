@@ -409,6 +409,28 @@ function getDtView() {
     if (input.type === 'mouseMove') ipcMain.emit('dt-split-move', _e);
     else if (input.type === 'mouseUp') ipcMain.emit('dt-split-up', _e);
   });
+  // Electron <32 can't serve devtools://theme/colors.css — the frontend's
+  // dark palette lives there, so under a dark host theme the docked panel
+  // renders unset (black-on-black). The light palette has built-in
+  // fallbacks, so pin this view's prefers-color-scheme to light; devtools
+  // keeps its native light theme and stays readable. Re-applied on
+  // dom-ready — frontend navigations can reset emulation state.
+  const undark = () => {
+    try {
+      const dbg = dtView.webContents.debugger;
+      if (!dbg.isAttached()) dbg.attach('1.3');
+      // sendCommand returns a promise — a try/catch alone can't stop an
+      // unhandledRejection when the target closes mid-command.
+      const quiet = p => { if (p && p.catch) p.catch(() => {}); };
+      quiet(dbg.sendCommand('Emulation.setAutoDarkModeOverride', { enabled: false }));
+      quiet(dbg.sendCommand('Emulation.setEmulatedMedia', { features: [
+        { name: 'prefers-color-scheme', value: 'light' }
+      ] }));
+    } catch (e) {}
+  };
+  // Only once the view has a real target — attaching before the frontend
+  // loads closes mid-command.
+  dtView.webContents.on('dom-ready', undark);
   return dtView;
 }
 function getDtSep() {
@@ -550,17 +572,15 @@ ipcMain.handle('user-gesture', (e) => { lastGesture.set(e.sender.id, Date.now())
 const warnDismissed = new Map(); // wc.id -> Set(host)
 
 function attachInputHandlers(wc) {
-  // All devtools render into dtView and dock inside the page area.
-  const host = getDtView();
-  wc.setDevToolsWebContents(host.webContents);
+  // DevTools opens in Electron's own detached window — the embedded
+  // BrowserView dock kept breaking (Electron <32 can't serve the frontend's
+  // theme stylesheet → black panel; plus reentrant-attach crashes). Native
+  // detach is what upstream tests and what Chrome users expect anyway.
   wc.on('devtools-opened', () => {
-    if (dtAttached && dtAttached !== wc && !dtAttached.isDestroyed()) dtAttached.closeDevTools();
     dtAttached = wc;
-    dockDevTools();
   });
   wc.on('devtools-closed', () => {
     if (dtAttached === wc) dtAttached = null;
-    undockDevTools();
   });
   wc.on('before-input-event', (e, input) => {
     if (input.type === 'mouseDown' || input.type === 'keyDown') {
@@ -4647,6 +4667,15 @@ function hardenSession(ses) {
     // directly anyway. lockdown mode blocks even these.
     if (killSwitchActive) {
       callback({ cancel: !killSwitchAllows(hostname) });
+      return;
+    }
+
+    // DevTools frontend loads (remoteBase assets, workspace files) are
+    // browser-internal tooling — chrome-devtools-frontend.appspot.com sits
+    // under the blocklisted appspot.com apex and filtering it leaves the
+    // docked panel an empty black shell.
+    if (details.initiator && details.initiator.startsWith('devtools://')) {
+      callback({ cancel: false });
       return;
     }
 
