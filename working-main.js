@@ -168,6 +168,8 @@ let killSwitchActive = false;
 let lastExitIp = null;
 let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
 const navApproved = new Set();       // URLs already cleared by the threat gate
+const navApprovedHosts = new Set();  // hosts proceed-once'd this session — the
+                                     // network layer must not re-cancel them
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
 const appSettingsPath = () => path.join(app.getPath('userData'), 'app_settings.json');
@@ -1301,6 +1303,8 @@ function createTab(url = '', container = 'default') {
       const target = markerArg('@@sab-proceed-once@@');
       if (/^https?:/i.test(target)) {
         navApproved.add(target);
+        const h = hostOf(target);
+        if (h) navApprovedHosts.add(h);
         view.webContents.loadURL(target);
       }
     } else if (message.startsWith('@@sab-proceed@@')) {
@@ -1322,6 +1326,8 @@ function createTab(url = '', container = 'default') {
       }
       if (/^https?:/i.test(target)) {
         navApproved.add(target);
+        const h = hostOf(target);
+        if (h) navApprovedHosts.add(h);
         view.webContents.loadURL(target);
       }
     } else if (message.startsWith('@@sab-open@@')) {
@@ -1433,6 +1439,8 @@ function createTab(url = '', container = 'default') {
       }
       if (/^https?:/i.test(target)) {
         navApproved.add(target);
+        const h = hostOf(target);
+        if (h) navApprovedHosts.add(h);
         view.webContents.loadURL(target);
       }
       return;
@@ -1451,6 +1459,8 @@ function createTab(url = '', container = 'default') {
       if (/^https?:/i.test(target)) {
         // One-shot pass: no trust entry, so the next visit warns again.
         navApproved.add(target);
+        const h = hostOf(target);
+        if (h) navApprovedHosts.add(h);
         view.webContents.loadURL(target);
       }
       return;
@@ -1479,6 +1489,8 @@ function createTab(url = '', container = 'default') {
       const real = unwrapExternalUrl(navUrl);
       if (real) {
         navApproved.add(real);
+        const h = hostOf(real);
+        if (h) navApprovedHosts.add(h);
         view.webContents.loadURL(real);
       }
       return;
@@ -4514,6 +4526,15 @@ function hardenSession(ses) {
     if (hostname === 'google.com' || hostname.endsWith('.google.com') ||
         hostname.endsWith('.gstatic.com') || hostname.endsWith('.googleapis.com') ||
         hostname === 'accounts.youtube.com' || hostname === 'accounts.google.com') {
+      callback({ cancel: false });
+      return;
+    }
+
+    // Trusted sites and user-approved navigations must actually load —
+    // the interstitial usually exists BECAUSE the host is listed, so a
+    // "Trust"/"Proceed" that still gets net-cancelled is a dead button.
+    if (trustedHosts.has(hostname) || navApproved.has(details.url) ||
+        navApprovedHosts.has(hostname)) {
       callback({ cancel: false });
       return;
     }
