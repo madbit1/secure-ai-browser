@@ -833,7 +833,22 @@ if (!compatSeeded) {
   // fingerprint shield outright ("browser not supported"). Seed once so
   // sign-in works out of the box — removing it later stays removed.
   compatHosts.add('accounts.google.com');
-  compatSeeded = true;
+  compatSeeded = 1;
+}
+if (compatSeeded !== 2) {
+  // v2 seed: human-verification vendors. A captcha iframe fundamentally
+  // cannot verify under a spoofed fingerprint — checking that fingerprint
+  // IS the check — so relaxing the shield inside those widgets is the
+  // only way they can ever pass. Same vendor set the network layer
+  // already exempts (CHALLENGE_SUFFIXES). Removing one stays removed.
+  [
+    'accounts.google.com',
+    'challenges.cloudflare.com', 'hcaptcha.com', 'arkoselabs.com',
+    'funcaptcha.com', 'perimeterx.net', 'px-cloud.net', 'px-cdn.net',
+    'px-client.net', 'humansecurity.com', 'geetest.com', 'geetest.org',
+    'datadome.co', 'sucuri.net', 'sucuridomain.com'
+  ].forEach(h => compatHosts.add(h));
+  compatSeeded = 2;
   saveCompatHosts();
 }
 function compatHas(hostname) {
@@ -1659,6 +1674,29 @@ function createTab(url = '', container = 'default') {
   view.webContents.on('dom-ready', () => {
     const u = view.webContents.getURL();
     if (/^https?:/i.test(u)) runExtensionsFor(view.webContents, u);
+  });
+
+  // Compat coverage must extend to embedded bot-check iframes: the captcha
+  // vendor's frame is a different host than the page, so it stays shielded
+  // and fails verification even with correct answers. When the site is in
+  // compat mode, any challenge iframe it embeds joins compat too. Frame
+  // navigations catch widgets injected after page load (most captchas only
+  // render once the user starts verification).
+  view.webContents.on('did-frame-navigate', (_e, frameUrl, _rc, _st, isMainFrame) => {
+    if (isMainFrame || SAFE_MODE) return;
+    const pageHost = hostOf(view.webContents.getURL() || '');
+    if (!pageHost || !compatHas(pageHost)) return;
+    const frameHost = hostOf(frameUrl);
+    if (!frameHost || compatHas(frameHost)) return;
+    if (!/challenges\.cloudflare|hcaptcha|arkoselabs|funcaptcha|perimeterx|px-captcha|px-cloud|geo\.captcha|sucuri|captcha|challenge/i.test(frameHost + frameUrl)) return;
+    compatHosts.add(frameHost.replace(/^www\./, ''));
+    saveCompatHosts();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('sec-event', {
+        kind: 'info', type: 'info',
+        message: `🤖 Verification widget on ${pageHost} got Compatibility mode too — if a check failed before, retry it now`
+      });
+    }
   });
   
   view.webContents.on('did-finish-load', async () => {
