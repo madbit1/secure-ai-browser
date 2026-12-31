@@ -1594,8 +1594,18 @@
             const favs = getFavorites().filter(f => favKey(f.url) !== key);
             localStorage.setItem('browser-favorites', JSON.stringify(favs));
             renderFavoritesList();
+            if (window.browserAPI && window.browserAPI.closeTabsForUrl) {
+                window.browserAPI.closeTabsForUrl(url);
+            }
             showNotification('Favorite deleted', 'info');
         }
+
+        // A favorite deleted in the browser chrome must vanish here too —
+        // localStorage 'storage' events only fire in OTHER documents, so
+        // this catches changes made by working.html while settings is open.
+        window.addEventListener('storage', e => {
+            if (e.key === 'browser-favorites') renderFavoritesList();
+        });
         
         // Boolean settings persisted in appSettings (main process) and
         // enforced there / in the page preload.

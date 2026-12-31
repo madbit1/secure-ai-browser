@@ -7,6 +7,7 @@ const browserAPI = {
   readerToggle: () => ipcRenderer.invoke('reader:toggle'),
   switchTab: (index) => ipcRenderer.invoke('switch-tab', index),
   closeTab: (index) => ipcRenderer.invoke('close-tab', index),
+  closeTabsForUrl: (url) => ipcRenderer.invoke('tab:closeUrl', url),
   navigate: (url) => ipcRenderer.invoke('navigate', url),
   goBack: () => ipcRenderer.invoke('go-back'),
   goForward: () => ipcRenderer.invoke('go-forward'),

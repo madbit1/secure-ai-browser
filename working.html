@@ -1634,7 +1634,7 @@
                 starBtn.style.color = '#666';
                 updateFavoritesList();
                 saveFavorites();
-                showFavoriteNotification('Removed from favorites');
+                closeTabsForFavorite(url);
             } else {
                 showAddToFavoritesDialog();
             }
@@ -1762,7 +1762,7 @@
                 saveFavorites();
                 updateFavoritesList();
                 updateStarButton();
-                showFavoriteNotification(`Removed "${existing.title}"`);
+                closeTabsForFavorite(url);
             }
             topmostDialog(button).remove();
             if (window.browserAPI && window.browserAPI.setChromeOverlay) {
@@ -1979,7 +1979,7 @@
                         updateFavoritesList();
                         updateStarButton();
                         renderFavDropdown();
-                        showFavoriteNotification(`Removed "${fav.title}"`);
+                        closeTabsForFavorite(fav.url);
                     };
                     row.appendChild(a);
                     row.appendChild(dom);
@@ -2227,7 +2227,7 @@
                             updateFavoritesList();
                             saveFavorites();
                             updateStarButton();
-                            showFavoriteNotification(`Removed "${fav.title}"`);
+                            closeTabsForFavorite(fav.url);
                         }
                     };
                     favElement.appendChild(deleteBtn);
@@ -2419,12 +2419,11 @@
                 const i = findFavIndex(url);
                 if (i > -1) {
                     markFavDeleted(url);
-                    const title = favorites[i].title;
                     favorites.splice(i, 1);
                     saveFavorites();
                     updateFavoritesList();
                     updateStarButton();
-                    showFavoriteNotification(`Removed "${title}"`);
+                    closeTabsForFavorite(url);
                 }
             });
         }
@@ -2486,6 +2485,22 @@
                 const s = new Set(JSON.parse(localStorage.getItem('browser-fav-deleted') || '[]'));
                 if (s.delete(favKey(url))) localStorage.setItem('browser-fav-deleted', JSON.stringify([...s]));
             } catch (e) {}
+        }
+
+        // Deleting a favorite closes every tab showing that site — "delete"
+        // means "done with it", not "leave the page open". Matches by
+        // canonical key and the redirect-alias map so a tab that landed on
+        // a redirect still closes. Highest index first so each close
+        // doesn't shift the indexes of tabs still queued.
+        function closeTabsForFavorite(url) {
+            if (!window.browserAPI || !window.browserAPI.closeTab) return;
+            const key = favKey(url);
+            currentTabs
+                .filter(t => /^https?:/i.test(t.url || '') &&
+                    (favKey(t.url) === key || favRedirectAlias.get(favKey(t.url)) === key))
+                .map(t => t.index)
+                .sort((a, b) => b - a)
+                .forEach(i => window.browserAPI.closeTab(i));
         }
         
         function loadFavorites() {

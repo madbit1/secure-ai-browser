@@ -1729,6 +1729,32 @@ ipcMain.handle('close-tab', (e, index) => {
   closeTab(index);
 });
 
+// Canonical favorite key — mirrors favKey() in working.html/settings.html
+// (scheme/www/trailing-slash/index-page/tracking-params ignored) so a tab
+// matches the favorite that opened it even after normalization drift.
+function favUrlKey(u) {
+  try {
+    const p = new URL(/^https?:/i.test(u) ? u : 'https://' + u);
+    const host = p.hostname.toLowerCase().replace(/^www\./, '');
+    let path = p.pathname.replace(/\/+$/, '') || '/';
+    path = path.replace(/\/(index|default)\.(html?|php|aspx?)$/i, '') || '/';
+    const TRACK = /^(utm_|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|si$|_hsenc|_hsmi|ref$|ref_src)/i;
+    const q = [...p.searchParams.entries()].filter(([k]) => !TRACK.test(k));
+    q.sort((a, b) => a[0].localeCompare(b[0]));
+    const qs = q.map(([k, v]) => k + '=' + v).join('&');
+    return host + path + (qs ? '?' + qs : '');
+  } catch (e) { return String(u || '').toLowerCase().trim(); }
+}
+
+// Deleting a favorite closes every tab showing that site — highest index
+// first so removals don't shift the indexes of tabs still to close.
+ipcMain.handle('tab:closeUrl', (_e, url) => {
+  const key = favUrlKey(url);
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    if (/^https?:/i.test(tabs[i].url || '') && favUrlKey(tabs[i].url) === key) closeTab(i);
+  }
+});
+
 ipcMain.handle('navigate', (e, url) => {
   // Scheme whitelist — javascript:/file:/vbscript: must never reach loadURL.
   if (activeTabIndex < 0) return;
