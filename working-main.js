@@ -4977,7 +4977,11 @@ function hardenSession(ses) {
     // Device-intelligence / anti-fraud vendors (ThreatMetrix, iovation):
     // verification flows silently depend on them — cancelling their calls
     // leaves the check with no device signal and it fails every attempt.
-    'online-metrix.net', 'iovation.com'
+    'online-metrix.net', 'iovation.com',
+    // Google sign-in: the "Sign in with Google" iframe on other sites is
+    // third-party and needs its own cookies — stripping them makes the
+    // OAuth check flow fail before the consent screen even renders.
+    'accounts.google.com', 'accounts.youtube.com', 'gsi.google.com'
   ];
 
   // Third-party test for cookie blocking: compare the registrable part of
@@ -5011,7 +5015,28 @@ function hardenSession(ses) {
     headers['Sec-CH-UA'] = `"Not_A Brand";v="8", "Chromium";v="${CLAIMED_CHROME_MAJOR}", "Google Chrome";v="${CLAIMED_CHROME_MAJOR}"`;
     headers['Sec-CH-UA-Mobile'] = '?0';
     headers['Sec-CH-UA-Platform'] = '"Windows"';
+    // High-entropy hints: google.com opts in via Accept-CH, and real
+    // Chrome answers on the next request. Electron's network stack never
+    // sends them — a UA claiming Chrome with no full-version-list is an
+    // embedded-framework tell (Google sign-in blocks on it).
+    headers['Sec-CH-UA-Full-Version-List'] =
+      `"Not_A Brand";v="8.0.0.0", "Chromium";v="${CLAIMED_CHROME}", "Google Chrome";v="${CLAIMED_CHROME}"`;
+    headers['Sec-CH-UA-Arch'] = '"x86"';
+    headers['Sec-CH-UA-Bitness'] = '"64"';
+    headers['Sec-CH-UA-Platform-Version'] = '"15.0.0"';
+    headers['Sec-CH-UA-WoW64'] = '?0';
     headers['Accept-Language'] = 'en-US,en;q=0.9';
+    // X-Client-Data: real Chrome always ships this variations blob to
+    // google.com — its absence is the strongest "not real Chrome" signal
+    // the sign-in check has left.
+    try {
+      const reqHost = new URL(details.url).hostname;
+      if (reqHost === 'google.com' || reqHost.endsWith('.google.com') ||
+          reqHost.endsWith('.gstatic.com')) {
+        headers['X-Client-Data'] =
+          'CIa2yQEIprbJAQjBtskBCKmdygEIxNzLARiX3csBGKXg0gEIpuHSAQiJ4NIBCMzp0wEIu+rTARi87tMB';
+      }
+    } catch (e) { /* malformed URL — skip */ }
     // Block Third-Party Cookies: don't send stored cookies cross-site —
     // except challenge providers: the Cloudflare/hCaptcha iframe needs its
     // own cookies to finish verification, stripping them loops the page
