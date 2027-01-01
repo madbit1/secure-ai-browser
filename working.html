@@ -695,10 +695,10 @@
          handed to a different installed browser instead -->
     <div id="extPrompt">
         <span id="extPromptText"></span>
-        <button id="extPromptOpen" class="pw-save">Open here</button>
+        <button id="extPromptOpen" class="pw-save" title="Keep the tab open here">Keep here</button>
         <span id="extPromptAlts"></span>
         <button id="extPromptAlways" class="pw-muted" title="Stop asking — always open links here">Always here</button>
-        <button id="extPromptClose" class="pw-muted" title="Open here">×</button>
+        <button id="extPromptClose" class="pw-muted" title="Keep here">×</button>
     </div>
 
     <div id="findBar">
@@ -937,7 +937,8 @@
                 extPromptId = d.id;
                 const bar = document.getElementById('extPrompt');
                 const short = d.url.length > 70 ? d.url.slice(0, 70) + '…' : d.url;
-                document.getElementById('extPromptText').textContent = `🔗 ${short}`;
+                document.getElementById('extPromptText').textContent =
+                    `🔗 ${short} — opened in a new tab${d.opened ? '' : ' (choose where to open)'}`;
                 document.getElementById('extPromptOpen').onclick = () => extPromptDecide('open');
                 document.getElementById('extPromptAlways').onclick = () => extPromptDecide('always');
                 document.getElementById('extPromptClose').onclick = () => extPromptDecide('open');

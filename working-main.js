@@ -174,9 +174,11 @@ function detectAltBrowsers() {
 
 // Route a link that arrived from the OS: open it here, or — when the
 // user wants a switcher and another browser exists — ask first.
-const pendingLinkPrompts = new Map(); // id -> { url, timer }
+const pendingLinkPrompts = new Map(); // id -> { url, timer, tab }
 function routeExternalUrl(u) {
   const u2 = String(u || '');
+  // Links that can't be a tab — hand them to the app that owns them.
+  if (/^(mailto|tel):/i.test(u2)) { shell.openExternal(u2).catch(() => {}); return; }
   const alts = detectAltBrowsers();
   if (!appSettings.linkPrompt || !alts.length || !chromeReady ||
       !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading() ||
@@ -184,10 +186,13 @@ function routeExternalUrl(u) {
     createTab(u2);
     return;
   }
+  // Non-blocking switcher: the link opens NOW and the bar only offers
+  // forwarding. Holding the tab for a decision made OS links feel dead.
+  const tab = createTab(u2);
   const id = crypto.randomBytes(8).toString('hex');
-  const timer = setTimeout(() => { pendingLinkPrompts.delete(id); createTab(u2); }, 5 * 60 * 1000);
-  pendingLinkPrompts.set(id, { url: u2, timer });
-  mainWindow.webContents.send('external-link-prompt', { id, url: u2, browsers: alts });
+  const timer = setTimeout(() => pendingLinkPrompts.delete(id), 60 * 1000);
+  pendingLinkPrompts.set(id, { url: u2, timer, tab });
+  mainWindow.webContents.send('external-link-prompt', { id, url: u2, browsers: alts, opened: true });
 }
 
 ipcMain.handle('external-link:decide', (_e, { id, action, exe }) => {
@@ -201,8 +206,7 @@ ipcMain.handle('external-link:decide', (_e, { id, action, exe }) => {
     saveAppSettings();
   }
   if (action === 'open' || action === 'always' || action === 'dismiss') {
-    // 'dismiss' still opens — the user clicked a real link, don't lose it.
-    createTab(p.url);
+    // The link already opened — these just retire the offer.
     return { ok: true };
   }
   if (action === 'alt') {
@@ -211,6 +215,9 @@ ipcMain.handle('external-link:decide', (_e, { id, action, exe }) => {
     if (!alt) return { ok: false, error: 'Unknown browser' };
     try {
       spawn(alt.exe, [p.url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      // Forwarded — close the tab we opened so it doesn't linger.
+      const i = tabs.indexOf(p.tab);
+      if (i >= 0) closeTab(i);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('sec-event', {
           message: `↗ Sent ${p.url} to ${alt.name}`, type: 'info'
@@ -218,8 +225,7 @@ ipcMain.handle('external-link:decide', (_e, { id, action, exe }) => {
       }
       return { ok: true };
     } catch (e) {
-      createTab(p.url); // forwarding failed — open here rather than lose it
-      return { ok: false, error: e.message };
+      return { ok: false, error: e.message }; // tab stays open — link not lost
     }
   }
   return { ok: false, error: 'Unknown action' };
@@ -2101,6 +2107,7 @@ function createTab(url = '', container = 'default') {
   });
   
   updateTabsList();
+  return tabs[activeTabIndex];
 }
 
 function updateTabsList() {
