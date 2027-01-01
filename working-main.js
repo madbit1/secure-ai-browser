@@ -1546,7 +1546,12 @@ function createTab(url = '', container = 'default') {
 
   // Internal pages are singletons — a third "Support" or "Settings" tab
   // just annoys; focus the existing one (and apply any #section hash).
-  if (url.startsWith('secure://')) {
+  // EXCEPTION: bare secure://home is the new-tab page — like Chrome's NTP,
+  // duplicates are normal, and deduping it made "+ Tab"/Ctrl+T a dead
+  // button whenever a home tab already existed.
+  const dedupeInternal = url.startsWith('secure://') &&
+    !(url === 'secure://home' || url === 'secure://home/');
+  if (dedupeInternal) {
     const base = url.split('#')[0];
     const idx = tabs.findIndex(t => (t.url || '').split('#')[0] === base ||
       (base === 'secure://home' && (t.url || '').startsWith('secure://donate')));
@@ -1688,6 +1693,10 @@ function createTab(url = '', container = 'default') {
   view.webContents.on('destroyed', () => {
     warnDismissed.delete(view.webContents.id);
     lastGesture.delete(view.webContents.id);
+    lastScanAt.delete(view.webContents.id);
+    for (let i = scanQueue.length - 1; i >= 0; i--) {
+      if (scanQueue[i].wc === view.webContents) scanQueue.splice(i, 1);
+    }
   });
 
   // Downloads are handled once on the shared session — see whenReady.
@@ -4490,10 +4499,43 @@ ipcMain.handle('set-download-folder', async () => {
 });
 
 // Real-time website scanning
-async function scanWebsiteForThreats(url, webContents) {
-  // Only real web pages — data:, chrome-error:, about: etc. can't be scanned
+// Deep scans extract up to ~300KB of HTML + script bodies and analyze them
+// synchronously on the MAIN process — the same thread that runs the tab
+// strip and all chrome IPC. Several tabs loading at once would queue scans
+// back-to-back and freeze the whole UI, so scans run strictly one at a
+// time. A tab that navigates again while its scan is still queued only
+// needs its newest URL checked — stale entries are replaced in place.
+const scanQueue = [];
+let scanRunning = false;
+
+const lastScanAt = new Map(); // webContents.id -> timestamp
+function scanWebsiteForThreats(url, webContents) {
   if (!threatDetector || !/^https?:/i.test(url)) return;
-  
+  // SPA/in-page navigations fire this constantly (YouTube, GitHub) — each
+  // costs a 300KB extraction. A scan moments ago is still fresh.
+  const last = lastScanAt.get(webContents.id) || 0;
+  if (Date.now() - last < 1200) return;
+  lastScanAt.set(webContents.id, Date.now());
+  const queued = scanQueue.find(s => s.wc === webContents);
+  if (queued) { queued.url = url; return; }
+  scanQueue.push({ wc: webContents, url });
+  pumpScanQueue();
+}
+
+async function pumpScanQueue() {
+  if (scanRunning) return;
+  scanRunning = true;
+  while (scanQueue.length) {
+    const s = scanQueue.shift();
+    if (s.wc.isDestroyed()) continue;
+    try { await runThreatScan(s.url, s.wc); } catch (e) { /* logged inside */ }
+    // Breathing room between scans so chrome IPC stays responsive.
+    await new Promise(r => setTimeout(r, 30));
+  }
+  scanRunning = false;
+}
+
+async function runThreatScan(url, webContents) {
   try {
     // Bounded extraction: full outerHTML on heavy pages is tens of MB —
     // copying it into main on every nav risks OOM/freeze. 300KB of source

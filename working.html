@@ -262,7 +262,7 @@
             z-index: 900;
             font-size: 13px;
             color: var(--text);
-            max-height: 380px;
+            max-height: calc(100vh - 150px);
             overflow-y: auto;
         }
 
@@ -1497,7 +1497,9 @@
             requestAnimationFrame(() => {
                 const panel = document.getElementById('safetyPanel');
                 if (panel.classList.contains('open') && window.browserAPI.setChromeSheet) {
-                    window.browserAPI.setChromeSheet(Math.min(400, panel.offsetHeight));
+                    // Sheet height follows the panel's own cap (100vh-150px)
+                    // so expanded content never runs past the window edge.
+                    window.browserAPI.setChromeSheet(panel.offsetHeight);
                 }
             });
         }
@@ -1513,7 +1515,7 @@
             await renderSafetyPanel();
             requestAnimationFrame(() => {
                 if (window.browserAPI.setChromeSheet) {
-                    window.browserAPI.setChromeSheet(Math.min(380, panel.offsetHeight));
+                    window.browserAPI.setChromeSheet(panel.offsetHeight);
                 }
             });
         }
