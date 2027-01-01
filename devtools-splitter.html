@@ -12,6 +12,13 @@
     box-sizing: border-box;
   }
   #sep:hover, #sep.drag { background: #5f6368; }
+  #close {
+    position: fixed; top: 4px; left: 0; width: 8px;
+    font: 10px/8px sans-serif; color: #9aa0a6;
+    cursor: pointer; text-align: center; user-select: none;
+  }
+  #close:hover { color: #fff; }
+  :root[data-theme="light"] #close:hover { color: #000; }
   :root[data-theme="light"] #sep { background: #d0d7de; border-left-color: #afb8c1; }
   :root[data-theme="light"] #sep:hover,
   :root[data-theme="light"] #sep.drag { background: #afb8c1; }
@@ -19,7 +26,11 @@
 </head>
 <body>
 <div id="sep"></div>
+<div id="close" title="Close DevTools">✕</div>
 <script>
+  document.getElementById('close').addEventListener('click', () => {
+    window.dtSplit && window.dtSplit.close();
+  });
   const s = document.getElementById('sep');
   s.addEventListener('pointerdown', e => {
     s.setPointerCapture(e.pointerId);

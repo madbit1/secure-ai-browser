@@ -588,7 +588,10 @@ function getDtView() {
   if (dtView) return dtView;
   dtView = new BrowserView({ webPreferences: {
     preload: path.join(__dirname, 'devtools-splitter-preload.js'),
-    contextIsolation: true, sandbox: true,
+    contextIsolation: true,
+    // NOT sandboxed: the devtools frontend binds InspectorFrontendAPI host
+    // objects that sandboxed renderers never receive — it booted to a blank
+    // panel. devtools:// content is trusted chrome anyway.
     // DevTools frontends stall badly under background throttling —
     // noticeable stutter when the inspected page navigates. It's a
     // user-facing panel while docked, so keep it fully scheduled.
@@ -709,6 +712,9 @@ ipcMain.on('dt-split-move', () => {
 ipcMain.on('dt-split-up', () => {
   if (dtDragIdle) clearTimeout(dtDragIdle);
   dtDragFlag(false);
+});
+ipcMain.on('dt-split-close', () => {
+  if (dtAttached && !dtAttached.isDestroyed()) dtAttached.closeDevTools();
 });
 
 // Tell the chrome the active tab's zoom — drives the reset chip.
@@ -974,7 +980,19 @@ const BLOCKLIST_APEX_ALLOW = new Set([
   'workers.dev', 'pages.dev', 'web.app', 'firebaseapp.com', 'duckduckgo.com',
   'yahoo.com', 'aol.com', 'bbc.co.uk', 'gov.uk', 'nhs.uk', 'python.org',
   'nodejs.org', 'npmjs.com', 'docker.com', 'sourceforge.net', 'signpath.org',
-  'signpath.io', 'torproject.org', 'eff.org', 'proton.me', 'protonmail.com'
+  'signpath.io', 'torproject.org', 'eff.org', 'proton.me', 'protonmail.com',
+  // CDN/hosting apexes — blocking these kills assets on huge parts of the
+  // web (Amazon sign-in loads its JS from CloudFront; jsdelivr/unpkg serve
+  // npm packages to millions of pages). Specific subdomains can still be
+  // listed individually.
+  'cloudfront.net', 'akamaized.net', 'akamai.net', 'fastly.net',
+  'azureedge.net', 'unpkg.com', 'jsdelivr.net', 'cdn77.org', 'b-cdn.net',
+  'incapdns.net', 'appspot.com', 'digitaloceanspaces.com', 'onrender.com',
+  'supabase.co',
+  // Commerce/SaaS platforms — an apex block means entire storefronts,
+  // checkouts and sign-ins die (stripe.js powers payments everywhere).
+  'stripe.com', 'shopify.com', 'squarespace.com', 'godaddy.com',
+  'salesforce.com'
 ]);
 
 function blocklistHas(hostname) {
@@ -5136,7 +5154,11 @@ function hardenSession(ses) {
     // Google sign-in: the "Sign in with Google" iframe on other sites is
     // third-party and needs its own cookies — stripping them makes the
     // OAuth check flow fail before the consent screen even renders.
-    'accounts.google.com', 'accounts.youtube.com', 'gsi.google.com'
+    'accounts.google.com', 'accounts.youtube.com', 'gsi.google.com',
+    // Amazon sign-in device verification (forensic logging) — it sits on
+    // privacy lists but cancelling it degrades the login to the
+    // "enable cookies / passkey error" panel.
+    'fls-na.amazon.com', 'fls-eu.amazon.com', 'fls-fe.amazon.com'
   ];
 
   // Third-party test for cookie blocking: compare the registrable part of
