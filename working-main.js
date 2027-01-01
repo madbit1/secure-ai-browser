@@ -43,6 +43,25 @@ if (process.argv.includes('--reset-profile')) {
     }
   }
 } else if (process.argv.includes('--cleanup-cache')) {
+  cleanupVolatileProfile();
+}
+let SAFE_MODE = process.argv.includes('--safe-mode');
+
+// --- Crash-loop auto-recovery -------------------------------------------
+// `.running` is written at boot and deleted on a clean quit — surviving
+// the exit means the last run died. Two abnormal exits in a row strongly
+// suggests the profile/extensions are killing startup, so the THIRD boot
+// clears volatile state and runs safe mode automatically: no flags, no
+// REPAIR.bat hunt, the app fixes itself and says so in the UI.
+const crashMarkerPath = () => path.join(app.getPath('userData'), '.running');
+let abnormalStreak = 0;
+try {
+  const prev = JSON.parse(fs.readFileSync(crashMarkerPath(), 'utf8'));
+  abnormalStreak = (prev && prev.streak || 0) + 1;
+} catch (e) { /* no marker — last exit was clean or first run */ }
+let autoRecovered = false;
+
+function cleanupVolatileProfile() {
   try {
     const ud = app.getPath('userData');
     for (const d of ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache',
@@ -56,7 +75,6 @@ if (process.argv.includes('--reset-profile')) {
     console.log('cleanup-cache: volatile profile state cleared');
   } catch (e) { console.error('cleanup-cache failed:', e); }
 }
-const SAFE_MODE = process.argv.includes('--safe-mode');
 
 // Default-browser handoff: Windows passes the clicked link as an argv
 // entry. The first instance picks it up after session restore; later
@@ -1405,6 +1423,12 @@ function createWindow() {
   // then open whatever URL the OS launched us with (default-browser link).
   mainWindow.webContents.once('did-finish-load', () => {
     chromeReady = true;
+    if (autoRecovered) {
+      mainWindow.webContents.send('sec-event', {
+        kind: 'warn', type: 'recovery',
+        message: '🛠️ Recovered from repeated crashes — cleared stale state and paused extensions/fingerprint shield. Restart normally to re-enable (Settings → Cleanup & Repair for more).'
+      });
+    }
     restoreSession();
     tryVaultAutoUnlock();
     if (pendingExternalUrl) {
@@ -5201,6 +5225,22 @@ async function setupAdvancedPrivacyProtection() {
 app.setAppUserModelId('com.secureaibrowser.app');
 
 app.whenReady().then(async () => {
+  // Crash marker: this instance survived to ready — write the flag. It's
+  // only removed on a clean quit, so a stale marker at next boot means
+  // we died last time. Lock-owning instance only — a bounced second
+  // instance must not inflate or clear the streak.
+  if (gotSingleInstanceLock) {
+    try {
+      fs.mkdirSync(app.getPath('userData'), { recursive: true });
+      fs.writeFileSync(crashMarkerPath(), JSON.stringify({ streak: abnormalStreak, at: Date.now() }));
+    } catch (e) { /* marker is best-effort */ }
+  }
+  if (abnormalStreak >= 2 && !SAFE_MODE) {
+    cleanupVolatileProfile();
+    SAFE_MODE = true;
+    autoRecovered = true;
+    console.error(`auto-recovery: ${abnormalStreak} abnormal exits — volatile state cleared, safe mode on`);
+  }
   await ensureBackend();
   loadTrustList();
   loadAppSettings();
@@ -5230,6 +5270,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  // Clean exit — remove the crash marker so next boot starts the streak fresh.
+  if (gotSingleInstanceLock) {
+    try { fs.rmSync(crashMarkerPath(), { force: true }); } catch (e) {}
+  }
   // Flush any pending debounced session write — quitAndInstall/taskkill
   // doesn't wait 500ms for the timer.
   if (sessionSaveTimer) clearTimeout(sessionSaveTimer);

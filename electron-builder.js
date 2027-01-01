@@ -30,6 +30,9 @@ module.exports = {
   win: {
     target: ['nsis']
   },
+  // Ship REPAIR.bat beside the exe (resources/) so the no-app repair path
+  // stays discoverable on disk, not just in the Start Menu.
+  extraResources: ['REPAIR.bat'],
   nsis: {
     oneClick: false,
     allowToChangeInstallationDirectory: true,

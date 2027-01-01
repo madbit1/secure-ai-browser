@@ -19,9 +19,13 @@
   WriteRegStr SHCTX "Software\Classes\SecureAIBrowserHTML" "" "Secure AI Browser HTML Document"
   WriteRegStr SHCTX "Software\Classes\SecureAIBrowserHTML\shell\open\command" "" '"$INSTDIR\Secure AI Browser.exe" "%1"'
   WriteRegStr SHCTX "Software\RegisteredApplications" "Secure AI Browser" "Software\Clients\StartMenuInternet\Secure AI Browser\Capabilities"
+  ; Repair entry point next to the normal shortcut — runs cleanup+safe
+  ; mode without needing the app (or a terminal, or Program Files digging)
+  CreateShortcut "$SMPROGRAMS\Secure AI Browser\Secure AI Browser (Repair).lnk" "$INSTDIR\Secure AI Browser.exe" "--cleanup-cache --safe-mode"
 !macroend
 
 !macro customUnInstall
+  Delete "$SMPROGRAMS\Secure AI Browser\Secure AI Browser (Repair).lnk"
   DeleteRegKey SHCTX "Software\Clients\StartMenuInternet\Secure AI Browser"
   DeleteRegKey SHCTX "Software\Classes\SecureAIBrowserURL"
   DeleteRegKey SHCTX "Software\Classes\SecureAIBrowserHTML"
