@@ -3751,18 +3751,29 @@
         }
 
         // --- Compatibility mode (relaxed fingerprint shield per-site) ---
+        // Entries are {host, auto} — auto = added by the bot-check loop
+        // detector, not by you. Those are auditable and bulk-removable.
         async function renderCompatList() {
             const el = document.getElementById('compatList');
             const api = window.browserAPI;
             if (!api || !api.compatList) { el.innerHTML = '<i>Compat API unavailable</i>'; return; }
-            const hosts = await api.compatList();
+            const entries = await api.compatList();
+            const hosts = entries.map(e => typeof e === 'string' ? { host: e, auto: false } : e);
             if (!hosts.length) {
                 el.innerHTML = '<i style="color:var(--text-dim)">Empty — enable per-site from the 🛡 safety panel when a verification or page won\'t work.</i>';
                 return;
             }
-            el.innerHTML = hosts.map(h =>
-                `<div class="setting-item"><div class="setting-label">${escapeHtml(h)}</div>` +
-                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="removeCompatHost('${escapeHtml(h)}')">Remove</button></div>`).join('');
+            const autoCount = hosts.filter(e => e.auto).length;
+            el.innerHTML =
+                (autoCount ? `<div class="setting-description" style="margin-bottom:6px;">${autoCount} host${autoCount > 1 ? 's were' : ' was'} <b>auto-added</b> by bot-check detection — review them; the shield is off on each until removed.
+                    <button class="btn" style="padding:4px 10px;background:#f85149;margin-left:8px;" onclick="clearAutoCompat()">Remove all auto-added</button></div>` : '') +
+                hosts.map(e =>
+                `<div class="setting-item"><div class="setting-label">${escapeHtml(e.host)}${e.auto ? ' <span style="color:var(--text-dim);font-size:11px;">(auto)</span>' : ''}</div>` +
+                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="removeCompatHost('${escapeHtml(e.host)}')">Remove</button></div>`).join('');
+        }
+        async function clearAutoCompat() {
+            if (window.browserAPI && window.browserAPI.compatClearAuto) await window.browserAPI.compatClearAuto();
+            renderCompatList();
         }
         async function removeCompatHost(host) {
             if (window.browserAPI && window.browserAPI.compatDisable) await window.browserAPI.compatDisable(host);

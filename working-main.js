@@ -1157,16 +1157,18 @@ const fpSeed = crypto.randomBytes(16).toString('hex');
 // blocklist, HTTPS-Only and scanning all stay on.
 const compatPath = () => path.join(app.getPath('userData'), 'compat-hosts.json');
 let compatHosts = new Set();
+let compatAuto = new Set();  // hosts WE added (challenge-loop detection) — auditable/resettable separately from user choices
 let compatSeeded = false;
 try {
   const raw = JSON.parse(fs.readFileSync(compatPath(), 'utf8'));
-  // Two shapes: legacy plain array, or {hosts, seeded} (v2)
+  // Three shapes: legacy plain array, {hosts, seeded} (v2), {hosts, seeded, auto} (v3)
   compatHosts = new Set(Array.isArray(raw) ? raw : (raw.hosts || []));
+  compatAuto = new Set(Array.isArray(raw) ? [] : (raw.auto || []));
   compatSeeded = !Array.isArray(raw) && !!raw.seeded;
 } catch (e) { /* none yet */ }
 function saveCompatHosts() {
   try {
-    writeJsonAtomic(compatPath(), { hosts: [...compatHosts], seeded: compatSeeded });
+    writeJsonAtomic(compatPath(), { hosts: [...compatHosts], seeded: compatSeeded, auto: [...compatAuto] });
   } catch (e) { /* best effort */ }
 }
 if (!compatSeeded) {
@@ -1239,17 +1241,28 @@ ipcMain.on('fp-shield:check', (e, hostname) => {
   e.returnValue = !appSettings.antiFingerprint || SAFE_MODE || compatHas(hostname);
 });
 
-ipcMain.handle('compat:list', () => [...compatHosts]);
+ipcMain.handle('compat:list', () => [...compatHosts].sort().map(h => ({ host: h, auto: compatAuto.has(h) })));
 ipcMain.handle('compat:has', (_e, host) => compatHas(host));
+ipcMain.handle('compat:auto', () => [...compatAuto].sort());
+ipcMain.handle('compat:clearAuto', () => {
+  // Strip only what the loop-detector added — seeds and manual choices stay.
+  for (const h of [...compatAuto]) compatHosts.delete(h);
+  compatAuto.clear();
+  saveCompatHosts();
+  return [...compatHosts].sort();
+});
 ipcMain.handle('compat:enable', (_e, host) => {
   const h = String(host || '').toLowerCase().replace(/^www\./, '');
   if (!h) return { ok: false };
   compatHosts.add(h);
+  compatAuto.delete(h); // a manual choice is no longer "auto-added"
   saveCompatHosts();
   return { ok: true };
 });
 ipcMain.handle('compat:disable', (_e, host) => {
-  compatHosts.delete(String(host || '').toLowerCase().replace(/^www\./, ''));
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  compatHosts.delete(h);
+  compatAuto.delete(h);
   saveCompatHosts();
   return { ok: true };
 });
@@ -2106,8 +2119,13 @@ function createTab(url = '', container = 'default') {
             if (compatHas(h)) return;
             if (!chHost && loops < 5) return; // loops alone need 5+ to convict
             const add = hh => {
-              const x = String(hh || '').toLowerCase().replace(/^www\./, '');
-              if (x) compatHosts.add(x);
+              const full = String(hh || '').toLowerCase();
+              const x = full.replace(/^www\./, '');
+              // Keep auto-adds narrow: collapsing www.google.com → google.com
+              // relaxes EVERY Google subdomain — on mega-platforms keep the
+              // exact host instead (BLOCKLIST_APEX_ALLOW is the platform set).
+              const finalHost = BLOCKLIST_APEX_ALLOW.has(x) ? full : x;
+              if (finalHost) { compatHosts.add(finalHost); compatAuto.add(finalHost); }
             };
             add(h);
             if (typeof chHost === 'string') add(chHost);
@@ -2115,7 +2133,7 @@ function createTab(url = '', container = 'default') {
             if (mainWindow && !mainWindow.isDestroyed()) {
               mainWindow.webContents.send('sec-event', {
                 kind: 'info', type: 'info',
-                message: `🤖 Bot-check loop on ${h} — Compatibility mode enabled so verification can pass (manage in 🛡 panel)`
+                message: `🤖 Bot-check loop on ${h} — Compatibility mode enabled so verification can pass (undo: Settings → Security → Compatibility)`
               });
             }
             try { view.webContents.reload(); } catch (e) {} // retry unshielded
@@ -2171,7 +2189,9 @@ function createTab(url = '', container = 'default') {
     const frameHost = hostOf(frameUrl);
     if (!frameHost || compatHas(frameHost)) return;
     if (!/challenges\.cloudflare|hcaptcha|arkoselabs|funcaptcha|perimeterx|px-captcha|px-cloud|geo\.captcha|sucuri|captcha|challenge/i.test(frameHost + frameUrl)) return;
-    compatHosts.add(frameHost.replace(/^www\./, ''));
+    const fh = frameHost.replace(/^www\./, '');
+    compatHosts.add(fh);
+    compatAuto.add(fh);
     saveCompatHosts();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('sec-event', {

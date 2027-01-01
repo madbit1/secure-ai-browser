@@ -102,6 +102,7 @@ const browserAPI = {
   compatHas: (host) => ipcRenderer.invoke('compat:has', host),
   compatEnable: (host) => ipcRenderer.invoke('compat:enable', host),
   compatDisable: (host) => ipcRenderer.invoke('compat:disable', host),
+  compatClearAuto: () => ipcRenderer.invoke('compat:clearAuto'),
   secLastCheck: () => ipcRenderer.invoke('sec:lastCheck'),
   secDeepCheckNow: () => ipcRenderer.invoke('sec:deepCheckNow'),
   clearData: (what) => ipcRenderer.invoke('clear-data', what),

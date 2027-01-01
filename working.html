@@ -642,7 +642,7 @@
         <button data-tb="star" id="starBtn" onclick="toggleFavoriteCurrentPage()" title="Add/Remove from favorites">☆</button>
         <button data-tb="go" class="tb-secondary" onclick="navigate()" title="Navigate to address">→<span class="tb-label"> Go</span></button>
         <button data-tb="newtab" onclick="newTab()" oncontextmenu="showContainerMenu(event);return false;" title="New tab (right-click: container tabs)">+<span class="tb-label"> Tab</span></button>
-        <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span><span id="ipDot" class="ip-dot"></span></span>
+        <span class="status"><span id="safetyBadge" onclick="toggleSafetyPanel()" title="Site safety — click for details" style="cursor:pointer;">🛡 <span id="aiStatus">Protected</span><span id="compatDot" style="display:none;" title="Compatibility mode ON — fingerprint shield relaxed for this site (scanning + blocklist still on)">🔧</span></span> | Level: <span id="protectionLevel">MEDIUM</span> | Tor: <span id="torStatus">Ready</span><span id="ipDot" class="ip-dot"></span></span>
         <button data-tb="tortoggle" id="torToggleBtn" onclick="toggleTor()" title="Toggle Tor on/off">🧅 Off</button>
         <button data-tb="scan" onclick="runQuickAIScan()" title="Run AI Security Scan">🔍<span class="tb-label"> Scan</span></button>
         <button data-tb="torcheck" class="tb-secondary" onclick="runTorCheck()" title="Verify Tor anonymity (shows real vs exit IP)">🧅<span class="tb-label"> Check</span></button>
@@ -1217,6 +1217,7 @@
         window.browserAPI.onUrlChanged(url => {
             document.getElementById('urlInput').value = url;
             updateStarButton();
+            updateCompatBadge();
             lastAnalysis = null;
             const panel = document.getElementById('safetyPanel');
             if (panel && panel.classList.contains('open')) {
@@ -1532,7 +1533,20 @@
             const has = await window.browserAPI.compatHas(host);
             if (has) await window.browserAPI.compatDisable(host);
             else await window.browserAPI.compatEnable(host);
+            updateCompatBadge();
             window.browserAPI.reload();
+        }
+        // Ambient 🔧 on the safety badge whenever the CURRENT site is in
+        // compat — a relaxed shield must be visible without opening the panel.
+        async function updateCompatBadge() {
+            const d = document.getElementById('compatDot');
+            if (!d || !window.browserAPI || !window.browserAPI.compatHas) return;
+            const url = document.getElementById('urlInput').value;
+            const host = currentHost();
+            const on = /^https?:/i.test(url) && !!host && await window.browserAPI.compatHas(host);
+            d.style.display = on ? '' : 'none';
+            if (on) d.title = `Compatibility mode ON for ${host} — fingerprint shield relaxed (scanning + blocklist still on)`;
+            return on;
         }
         // "Report broken site" — Brave-style: pre-filled GitHub issue form
         // carrying the active URL + app version so reports arrive actionable.
@@ -1593,6 +1607,11 @@
                 chip.className = 'safety-chip ok'; chip.textContent = 'Looking safe';
             }
 
+            const compatOn = host && window.browserAPI && window.browserAPI.compatHas &&
+                await window.browserAPI.compatHas(host);
+            if (compatOn) {
+                lines.push('🔧 Compatibility mode is ON for this site — the fingerprint shield is relaxed so anti-bot checks can run. Scanning and the blocklist still apply. Turn it off below or in Settings → Security.');
+            }
             lines.push(/^https:/i.test(url)
                 ? '🔒 Encrypted connection — what you send here can\'t be read in transit'
                 : '⚠️ No encryption on this page — avoid typing passwords or card details');
