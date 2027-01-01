@@ -3755,16 +3755,13 @@
         function openAboutLink(url) {
             if (window.browserAPI && window.browserAPI.createTab) window.browserAPI.createTab(url);
         }
-        if (window.browserAPI && window.browserAPI.appVersion) {
-            window.browserAPI.appVersion().then(v => {
-                // Auto builds carry the CI run number in the patch slot
-                // (2+ digits) — show "verN"; manual versions stay vX.Y.Z
-                const m = /^\d+\.\d+\.(\d{2,})$/.exec(v);
-                const label = m ? ' ver' + m[1] : ' v' + v;
+        if (window.browserAPI && window.browserAPI.appVersionLabel) {
+            window.browserAPI.appVersionLabel().then(label => {
+                // Fixed format everywhere: v<semver>(<short sha>)
                 const el = document.getElementById('aboutVersion');
-                if (el) el.textContent = label;
+                if (el) el.textContent = ' ' + label;
                 const hdr = document.getElementById('hdrVersion');
-                if (hdr) hdr.textContent = label.trim();
+                if (hdr) hdr.textContent = label;
             });
         }
 

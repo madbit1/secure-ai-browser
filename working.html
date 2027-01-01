@@ -1515,7 +1515,7 @@
             const api = window.browserAPI;
             if (!api || !api.createTab) return;
             const url = api.appActiveUrl ? await api.appActiveUrl() : document.getElementById('urlInput').value;
-            const ver = api.appVersion ? await api.appVersion() : '';
+            const ver = api.appVersionLabel ? await api.appVersionLabel() : '';
             const q = new URLSearchParams({
                 template: 'site_compatibility.yml',
                 title: `[site]: ${currentHost() || 'page issue'}`,

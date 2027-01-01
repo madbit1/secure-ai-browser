@@ -160,6 +160,7 @@ const browserAPI = {
   findText: (opts) => ipcRenderer.invoke('find:text', opts),
   findStop: () => ipcRenderer.invoke('find:stop'),
   appVersion: () => ipcRenderer.invoke('app:get-version'),
+  appVersionLabel: () => ipcRenderer.invoke('app:get-version-label'),
   updateCheck: () => ipcRenderer.invoke('update:check'),
   updateRestart: () => ipcRenderer.invoke('update:restart'),
   updateState: () => ipcRenderer.invoke('update:state'),

@@ -2,8 +2,9 @@
 # electron-updater feed. Currently unsigned — no free code-signing path
 # clears SmartScreen (SignPath Foundation requires demonstrated adoption).
 #
-# Every push to main = one public build: version becomes 0.3.<CI run#>
-# and the release publishes as tag build-<N> / title "Build <N>".
+# Every push to main = one public build: version becomes 0.3.<CI run#>,
+# stamped into build-info.json with the commit sha. Releases tag as
+# build-<N>; the display label everywhere is v<semver>(<short sha>).
 # Manual v* tags still work unchanged.
 # from the Actions tab. The installer lands on the GitHub Release.
 #
@@ -46,9 +47,10 @@ jobs:
       # monotonic for the updater, zero manual versioning. To bump the
       # product version, change package.json's major.minor once.
       - name: Stamp build number into version
+        id: stamp
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/build-')
         shell: pwsh
-        run: node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));const b=p.version.split('.').slice(0,2).join('.');p.version=b+'.${{ github.run_number }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('version -> '+p.version)"
+        run: node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));const b=p.version.split('.').slice(0,2).join('.');p.version=b+'.${{ github.run_number }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');const sha='${{ github.sha }}'.slice(0,7);fs.writeFileSync('build-info.json',JSON.stringify({version:p.version,commit:'${{ github.sha }}',build:${{ github.run_number }}}));const label='v'+p.version+'('+sha+')';fs.appendFileSync(process.env.GITHUB_OUTPUT,'label='+label+'\n');console.log('version -> '+label)"
 
       # dist/*.exe are LFS-tracked; checkout leaves pointer stubs that the
       # release glob would attach as broken assets. Remove them pre-build.
@@ -87,7 +89,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || steps.stamp.outputs.label }}
           files: |
             dist/latest.yml
             dist/*.exe

@@ -401,11 +401,28 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
-// Auto builds stamp the CI run number into the patch slot — 2+ digits
-// there means a build; manual releases keep small patch numbers.
+ipcMain.handle('app:get-version-label', () => versionLabel());
+// Version display format is fixed: v<semver>(<short sha>) — e.g.
+// v0.3.124(a7f2c91). CI stamps build-info.json at build time; in dev we
+// fall back to the working tree's HEAD.
+let _buildSha = null;
+function buildSha() {
+  if (_buildSha !== null) return _buildSha;
+  _buildSha = '';
+  try {
+    const info = JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8'));
+    _buildSha = String(info.commit || '').slice(0, 7);
+  } catch (e) {
+    try {
+      _buildSha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'],
+        { cwd: __dirname, encoding: 'utf8', timeout: 2000, windowsHide: true }).trim();
+    } catch (e2) { /* no sha available */ }
+  }
+  return _buildSha;
+}
 function versionLabel() {
-  const m = /^\d+\.\d+\.(\d{2,})$/.exec(app.getVersion());
-  return m ? 'ver' + m[1] : 'v' + app.getVersion();
+  const sha = buildSha();
+  return `v${app.getVersion()}${sha ? `(${sha})` : ''}`;
 }
 // Clean restart — for settings that only apply at startup (GPU mode, etc.)
 // Whitelisted restart flags — recovery flows only; the renderer can never
