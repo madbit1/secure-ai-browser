@@ -939,6 +939,13 @@
                     </div>
                     <div class="setting-item">
                         <div>
+                            <div class="setting-label">Autofill review pause</div>
+                            <div class="setting-description">Some sites (PayPal, banks) submit the instant fields are filled — hold their auto-submit for ~2 seconds so you can check or correct a changed username before pressing Log In</div>
+                        </div>
+                        <div class="toggle active" onclick="toggleSetting(this, 'autoFillReview')"></div>
+                    </div>
+                    <div class="setting-item">
+                        <div>
                             <div class="setting-label">Vault Management</div>
                             <div class="setting-description">Import, export, and manage vault data. Import accepts CSV exports from KeePassXC, Chrome/Edge, Firefox, Bitwarden and LastPass — pick the file or just drag it onto this panel. CSV is plain text — delete the file afterwards.</div>
                         </div>
@@ -1666,10 +1673,10 @@
         // Boolean settings persisted in appSettings (main process) and
         // enforced there / in the page preload.
         const APP_BOOL_SETTINGS = ['httpsOnly', 'blockPopups', 'blockTrackers',
-            'antiFingerprint', 'blockCookies', 'dnsOverHttps', 'autoFill'];
+            'antiFingerprint', 'blockCookies', 'dnsOverHttps', 'autoFill', 'autoFillReview'];
         // These take effect at navigation/preload time — already-open pages
         // keep their previous behavior until reloaded.
-        const RELOAD_SETTINGS = ['antiFingerprint', 'autoFill'];
+        const RELOAD_SETTINGS = ['antiFingerprint', 'autoFill', 'autoFillReview'];
 
         function toggleSetting(toggle, setting) {
             toggle.classList.toggle('active');

@@ -365,6 +365,8 @@ function placeNear(el, node) {
   setTimeout(() => node.remove(), 15000);
 }
 
+let autoFillReview = true; // Settings → Autofill review (fetched below)
+
 function fillLogin(pwField, item) {
   ipcRenderer.invoke('login:fillData', item.id).then(res => {
     if (!res.ok) return;
@@ -372,6 +374,31 @@ function fillLogin(pwField, item) {
     const user = userFieldOf(scope);
     if (user) nativeSet(user, res.username);
     nativeSet(pwField, res.password);
+    // Some sites (PayPal, banks…) auto-submit the instant the fields
+    // validate — before the user can check a changed username. Hold the
+    // first post-fill submit for ~2.5s so they can review and press
+    // Log In themselves. requestSubmit/form.submit bypass the event,
+    // so wrap those too.
+    if (autoFillReview && pwField.form) {
+      const form = pwField.form;
+      const until = Date.now() + 2500;
+      const held = () => {
+        placeNear(pwField, makeBadge('✋ held auto-submit — check the fields, press Log In', () => {}));
+      };
+      const stop = e => {
+        if (Date.now() >= until) return;
+        e.preventDefault(); e.stopPropagation(); held();
+      };
+      const realSubmit = form.submit, realRequest = form.requestSubmit;
+      form.submit = function () { if (Date.now() >= until) return realSubmit.call(form); held(); };
+      form.requestSubmit = function (...a) { if (Date.now() >= until) return realRequest.apply(form, a); held(); };
+      form.addEventListener('submit', stop, true);
+      setTimeout(() => {
+        form.removeEventListener('submit', stop, true);
+        form.submit = realSubmit;
+        form.requestSubmit = realRequest;
+      }, 2600);
+    }
   });
 }
 
@@ -470,6 +497,7 @@ window.addEventListener('wheel', e => {
 // Auto-fill obeys Settings → Auto-Fill Passwords — ask main once; default
 // to on if the ask fails.
 ipcRenderer.invoke('app:get-settings').then(s => {
+  if (s && s.autoFillReview === false) autoFillReview = false;
   if (s && s.autoFill === false) return;
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initAutofill);

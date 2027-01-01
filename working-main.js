@@ -308,6 +308,9 @@ let appSettings = {
   // hardenSession (webRequest), the window-open handler and the fp preload.
   blockPopups: true, blockTrackers: true, antiFingerprint: true,
   blockCookies: true, dnsOverHttps: true, autoFill: true,
+  // After autofill, hold a site's instant auto-submit briefly so the user
+  // can review/edit (PayPal submits the moment fields validate).
+  autoFillReview: true,
   // Which password manager handles detected logins: our encrypted vault,
   // a third-party extension (Bitwarden etc. installed by the user), or none.
   passwordManager: 'builtin',
