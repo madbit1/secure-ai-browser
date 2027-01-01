@@ -723,7 +723,7 @@
         </h4>
         <div id="safetyLines"></div>
         <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-            <span style="color:var(--text-dim);">Do you feel safe on this site?</span>
+            <span style="color:var(--text-dim);">Do you feel safe on <b id="voteHost">this site</b>?</span>
             <button class="vote-btn" id="voteSafe" onclick="castVote('safe')" title="I feel safe here">👍 Safe</button>
             <button class="vote-btn" id="voteUnsafe" onclick="castVote('unsafe')" title="Something feels off here">👎 Not sure</button>
             <span id="voteStatus" style="margin-left:10px;color:var(--text-dim);font-size:12px;"></span>
@@ -1538,13 +1538,27 @@
         }
 
         async function renderSafetyPanel() {
-            const host = currentHost();
-            document.getElementById('safetyHost').textContent = host || 'this page';
+            const url = document.getElementById('urlInput').value;
+            const isWeb = /^https?:/i.test(url);
+            const host = isWeb ? currentHost() : '';
+            document.getElementById('safetyHost').textContent = host || 'internal page';
+            document.getElementById('voteHost').textContent = host || 'this page';
             refreshCompatBtn();
             const chip = document.getElementById('safetyChip');
-            const url = document.getElementById('urlInput').value;
             const a = lastAnalysis;
             const lines = [];
+
+            if (!isWeb) {
+                // Internal pages (home/settings/etc.) aren't scanned — don't
+                // reuse the last site's verdict or show network warnings.
+                chip.className = 'safety-chip ok'; chip.textContent = 'Internal page';
+                lines.push('🏠 This is a Secure AI Browser page — safety checks only run on websites');
+                document.getElementById('safetyLines').innerHTML =
+                    lines.map(l => `<div class="safety-line">${l}</div>`).join('');
+                document.getElementById('voteStatus').textContent = 'Ratings apply to websites only';
+                document.getElementById('compatStatus').textContent = '';
+                return;
+            }
 
             if (a && a.blocked) {
                 chip.className = 'safety-chip bad'; chip.textContent = 'Blocked';
