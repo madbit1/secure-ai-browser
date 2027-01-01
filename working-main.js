@@ -993,6 +993,9 @@ function trustAdd(host) {
     fs.mkdirSync(path.dirname(trustListPath()), { recursive: true });
     writeJsonAtomic(trustListPath(), [...trustedHosts].sort());
     forgetThreat(host); // trusting overrides a remembered verdict
+    // Trust is the stronger grant — drop any warning acceptance so the
+    // lists don't contradict each other.
+    if (warnAccepted.delete(host.replace(/^www\./, ''))) saveWarnAccepted();
   }
 }
 
@@ -1105,10 +1108,10 @@ function warningPage(url, analysis) {
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
     <p style="margin-top:24px;">
       <a href="#" onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
-      <a href="#" onclick="console.log('@@sab-proceed-once@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed once</a>
+      <a href="#" onclick="console.log('@@sab-proceed-once@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed — don't warn me again for this site</a>
       <a href="#" onclick="console.log('@@sab-proceed@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
     </p>
-    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed once</b> loads it this time only — you'll be warned again next visit. <b>Trust</b> adds the host to your trust list — it is still scanned on every visit and you'll be warned if it keeps flagging. Manage it in Settings → Security.</p>
+    <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed</b> loads it and remembers your choice — you won't be warned about this host again (undo in Settings → Security → Warning exceptions). The site is still scanned and the badge still shows its real risk. <b>Trust</b> is the stronger grant — it clears the verdict entirely and adds the host to your trust list.</p>
     <p style="font-size:12px;margin-top:16px;">
       <a href="#" onclick="console.log('@@sab-open@@secure://settings#help');return false;" style="color:#58a6ff;text-decoration:none;">How these warnings work — Help &amp; Guide</a>
       <span style="color:#484f58;">&nbsp;·&nbsp;</span>
@@ -1168,6 +1171,35 @@ function compatHas(hostname) {
   let h = String(hostname || '').toLowerCase().replace(/^www\./, '');
   while (h) {
     if (compatHosts.has(h)) return true;
+    const i = h.indexOf('.');
+    if (i < 0) break;
+    h = h.slice(i + 1);
+  }
+  return false;
+}
+
+// --- Warning acceptances ---------------------------------------------------
+// "Proceed"/"Show anyway" on a warning used to stick for one tab's life, so
+// the same site re-warned on every later visit. Accepted hosts are persisted
+// here — the site is still scanned and the badge still shows its real risk
+// (this is NOT trust — verdicts stay), but the interstitial and overlay stop
+// repeating. Reset from Settings → Security → Warning exceptions.
+const warnAcceptPath = () => path.join(app.getPath('userData'), 'warning-accepted.json');
+let warnAccepted = new Set();
+try {
+  const raw = JSON.parse(fs.readFileSync(warnAcceptPath(), 'utf8'));
+  warnAccepted = new Set(Array.isArray(raw) ? raw : (raw.hosts || []));
+} catch (e) { /* none yet */ }
+function saveWarnAccepted() {
+  try {
+    if (warnAccepted.size > 500) warnAccepted = new Set([...warnAccepted].slice(-500));
+    writeJsonAtomic(warnAcceptPath(), { hosts: [...warnAccepted].sort() });
+  } catch (e) { /* best effort */ }
+}
+function warnAcceptHas(hostname) {
+  let h = String(hostname || '').toLowerCase().replace(/^www\./, '');
+  while (h) {
+    if (warnAccepted.has(h)) return true;
     const i = h.indexOf('.');
     if (i < 0) break;
     h = h.slice(i + 1);
@@ -1629,12 +1661,15 @@ function createTab(url = '', container = 'default') {
     } else if (message === '@@sab-home@@') {
       loadHomeInView(view);
     } else if (message === '@@sab-unblock@@') {
-      // "Show anyway" on the post-load overlay — remembered for the life
-      // of this tab so re-scans don't re-cover the page.
+      // "Show anyway" on the post-load overlay — persisted as a warning
+      // acceptance so the same site doesn't keep re-warning on later
+      // visits. Reset via Settings → Security → Warning exceptions.
       const host = hostOf(view.webContents.getURL() || '');
       if (host) {
         if (!warnDismissed.has(view.webContents.id)) warnDismissed.set(view.webContents.id, new Set());
         warnDismissed.get(view.webContents.id).add(host);
+        warnAccepted.add(host.replace(/^www\./, ''));
+        saveWarnAccepted();
       }
     } else if (message.startsWith('@@sab-trust@@')) {
       const target = markerArg('@@sab-trust@@');
@@ -1651,7 +1686,14 @@ function createTab(url = '', container = 'default') {
       if (/^https?:/i.test(target)) {
         navApproved.add(target);
         const h = hostOf(target);
-        if (h) { navApprovedHosts.add(h); certApproved.add(h); }
+        if (h) {
+          navApprovedHosts.add(h);
+          certApproved.add(h);
+          // Accepting a warning is remembered — the site stays scanned
+          // and badged, but stops re-warning until reset in Settings.
+          warnAccepted.add(h.replace(/^www\./, ''));
+          saveWarnAccepted();
+        }
         view.webContents.loadURL(target);
       }
     } else if (message.startsWith('@@sab-retry@@')) {
@@ -1816,10 +1858,13 @@ function createTab(url = '', container = 'default') {
       let target = '';
       try { target = new URL(navUrl).searchParams.get('url') || ''; } catch (e2) { /* malformed */ }
       if (/^https?:/i.test(target)) {
-        // One-shot pass: no trust entry, so the next visit warns again.
         navApproved.add(target);
         const h = hostOf(target);
-        if (h) navApprovedHosts.add(h);
+        if (h) {
+          navApprovedHosts.add(h);
+          warnAccepted.add(h.replace(/^www\./, ''));
+          saveWarnAccepted();
+        }
         view.webContents.loadURL(target);
       }
       return;
@@ -1909,7 +1954,10 @@ function createTab(url = '', container = 'default') {
           analysis.protectionLevel === 'MAXIMUM';
         // Interstitial only when warning pages are enabled — disabling them
         // never disables the network-level blocklist or the safety badge.
-        if (risky && !trusted && appSettings.threatWarnings !== false) {
+        // warnAcceptHas: the user already accepted this site's warning —
+        // don't keep re-asking (reset in Settings → Security).
+        if (risky && !trusted && !warnAcceptHas(navHost) &&
+            appSettings.threatWarnings !== false) {
           view.webContents.loadURL('data:text/html;charset=utf-8,' +
             encodeURIComponent(warningPage(navUrl, analysis)));
         } else {
@@ -4390,6 +4438,20 @@ ipcMain.handle('trust:remove', (_e, host) => {
   return [...trustedHosts].sort();
 });
 
+// Warning acceptances — hosts whose "Proceed"/"Show anyway" choice is
+// remembered. Removing one re-arms warnings for it; reset clears all.
+ipcMain.handle('warnings:accepted', () => [...warnAccepted].sort());
+ipcMain.handle('warnings:unaccept', (_e, host) => {
+  warnAccepted.delete(String(host || '').toLowerCase().replace(/^www\./, ''));
+  saveWarnAccepted();
+  return [...warnAccepted].sort();
+});
+ipcMain.handle('warnings:reset', () => {
+  warnAccepted.clear();
+  saveWarnAccepted();
+  return [];
+});
+
 // Theme: nativeTheme.themeSource drives prefers-color-scheme, so sites
 // that support dark/light adapt when the user toggles the app theme.
 // Persisted in appSettings — the renderer's localStorage copy is wiped
@@ -4560,7 +4622,8 @@ async function runThreatScan(url, webContents) {
       else rememberedThreats.delete(scanHost);
     }
     const scanDismissed = (warnDismissed.get(webContents.id) || new Set()).has(scanHost);
-    if (analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost)) {
+    if (analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost) &&
+        !warnAcceptHas(scanHost)) {
       // Dismissable overlay ON the page — not a dead-end replacement page.
       // The site's bytes already loaded and its scripts already ran before
       // this deep scan finished, so swapping to a "blocked" page adds
@@ -4581,7 +4644,7 @@ async function runThreatScan(url, webContents) {
           <button data-act="leave" style="padding:10px 16px;background:#238636;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">← Leave</button>
           <button data-act="home" style="padding:10px 16px;background:#21262d;color:#c9d1d9;border:1px solid #484f58;border-radius:6px;cursor:pointer;font-size:13px;">🏠 Home</button>
         </div>
-        <p style="color:#8b949e;font-size:11px;margin:14px 0 0;">"Show anyway" applies to this tab only — the warning returns on your next visit. "Trust" adds the site to Settings → Security permanently.</p>
+        <p style="color:#8b949e;font-size:11px;margin:14px 0 0;">"Show anyway" remembers your choice — no more warnings for this site (undo in Settings → Security → Warning exceptions). The site stays scanned and the badge still shows its risk. "Trust" clears the verdict entirely.</p>
       </div>`;
       const overlayScript = `(() => {
         const old = document.getElementById('sab-block-overlay');
@@ -4639,7 +4702,8 @@ async function runThreatScan(url, webContents) {
     // It can escalate a clean heuristic verdict to a warning, never the
     // reverse. Trusted/dismissed hosts are exempt — same rule the block
     // path above already applies.
-    if (!analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost)) {
+    if (!analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost) &&
+        !warnAcceptHas(scanHost)) {
       aiEnrichScan(url, webContents);
     }
 
@@ -5180,7 +5244,7 @@ function hardenSession(ses) {
     // the interstitial usually exists BECAUSE the host is listed, so a
     // "Trust"/"Proceed" that still gets net-cancelled is a dead button.
     if (trustedHosts.has(hostname) || navApproved.has(details.url) ||
-        navApprovedHosts.has(hostname)) {
+        navApprovedHosts.has(hostname) || warnAcceptHas(hostname)) {
       callback({ cancel: false });
       return;
     }

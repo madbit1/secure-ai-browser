@@ -583,6 +583,22 @@
                 </div>
 
                 <div class="setting-group">
+                    <h3>⚠️ Warning Exceptions</h3>
+                    <div class="setting-item">
+                        <div>
+                            <div class="setting-label">Accepted warnings</div>
+                            <div class="setting-description">Hosts where you chose "Proceed" / "Show anyway" on a warning — the site is <b>still scanned</b> and the badge still shows its real risk, but the warning page and overlay won't keep appearing. Remove a host to re-arm its warnings, or reset the whole list.</div>
+                        </div>
+                    </div>
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch;">
+                        <div id="warnAcceptList"></div>
+                        <div style="margin-top:8px;text-align:right;">
+                            <button class="btn" style="padding:4px 10px;background:#f85149;" onclick="resetWarningExceptions()">Reset all warnings</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="setting-group">
                     <h3>🔧 Compatibility Mode Sites</h3>
                     <div class="setting-item">
                         <div>
@@ -1392,9 +1408,10 @@
                             <b>The 🛡 badge</b> in the toolbar opens the safety sheet for the current site — encryption,
                             Tor status, what our checks found, and the honest limits.<br>
                             <b>Warning page:</b> a blocked/risky site offers three exits — <b>Leave</b>,
-                            <b>Proceed once</b> (this visit only, warned again next time), or <b>Trust &amp; proceed</b>
-                            which adds the site to <b>your trust list</b> (Settings → Security) — it still gets scanned
-                            every visit; trust is not a bypass.<br>
+                            <b>Proceed — don't warn me again</b> (remembered until you reset it in Security →
+                            Warning exceptions — the site is still scanned and badged), or <b>Trust &amp; proceed</b>
+                            which adds the site to <b>your trust list</b> (Settings → Security) and clears the
+                            verdict entirely.<br>
                             <b>Why a site was flagged:</b> the warning page explains each finding in plain language —
                             and its "How these warnings work" link opens this guide.<br>
                             <b>Too many warnings?</b> experienced users can turn the pages off on the warning itself or in
@@ -1540,7 +1557,7 @@
             if (nav) nav.classList.add('active');
             if (sectionId === 'favorites') renderFavoritesList();
             if (sectionId === 'plugins') renderPluginsList();
-            if (sectionId === 'security') { renderTrustList(); renderCompatList(); }
+            if (sectionId === 'security') { renderTrustList(); renderCompatList(); renderWarnAcceptList(); }
         }
 
         // Deep links: secure://settings#section
@@ -3750,6 +3767,32 @@
         async function removeCompatHost(host) {
             if (window.browserAPI && window.browserAPI.compatDisable) await window.browserAPI.compatDisable(host);
             renderCompatList();
+        }
+
+        // --- Warning exceptions (accepted "Proceed"/"Show anyway" hosts) ---
+        async function renderWarnAcceptList() {
+            const el = document.getElementById('warnAcceptList');
+            const api = window.browserAPI;
+            if (!el) return;
+            if (!api || !api.warningsAccepted) { el.innerHTML = '<i>Warnings API unavailable</i>'; return; }
+            const hosts = await api.warningsAccepted();
+            if (!hosts || !hosts.length) {
+                el.innerHTML = '<i style="color:var(--text-dim)">Empty — hosts land here when you choose "Proceed" or "Show anyway" on a warning.</i>';
+                return;
+            }
+            el.innerHTML = hosts.map(h =>
+                `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;padding:8px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;">` +
+                `<span style="flex:1;font-family:monospace;font-size:13px;">${escapeHtml(h)}</span>` +
+                `<button class="btn" style="padding:4px 10px;background:#f85149;" onclick="unacceptWarning('${escapeHtml(h)}')">Warn again</button>` +
+                `</div>`).join('');
+        }
+        async function unacceptWarning(host) {
+            if (window.browserAPI && window.browserAPI.warningsUnaccept) await window.browserAPI.warningsUnaccept(host);
+            renderWarnAcceptList();
+        }
+        async function resetWarningExceptions() {
+            if (window.browserAPI && window.browserAPI.warningsReset) await window.browserAPI.warningsReset();
+            renderWarnAcceptList();
         }
 
         // --- About links: open in a real browser tab, not externally ---
