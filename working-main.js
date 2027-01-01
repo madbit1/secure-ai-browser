@@ -795,6 +795,11 @@ function attachInputHandlers(wc) {
       try { favUrl = decodeURIComponent(params.linkURL.slice('favitem://'.length)); } catch (e) { return; }
       const menu = new Menu();
       menu.append(new MenuItem({ label: 'Open in new tab', click: () => createTab(favUrl) }));
+      menu.append(new MenuItem({ label: 'Open as pinned tab', click: () => {
+        const n = tabs.length;
+        createTab(favUrl);
+        if (tabs.length > n) pinTabToEdge(tabs.length - 1);
+      } }));
       menu.append(new MenuItem({ label: 'Copy link', click: () => require('electron').clipboard.writeText(favUrl) }));
       menu.append(new MenuItem({ type: 'separator' }));
       menu.append(new MenuItem({ label: 'Delete favorite', click: () => wc.send('fav:delete', favUrl) }));
@@ -4223,11 +4228,29 @@ ipcMain.handle('blocklist:status', () => {
 
 ipcMain.handle('blocklist:refresh', () => refreshRemoteBlocklist());
 
+// Pin and slide the tab to the end of the pinned cluster on the left —
+// pinned tabs group first like Chrome. Returns the tab's new index.
+function pinTabToEdge(index) {
+  const t = tabs[index];
+  if (!t) return -1;
+  t.pinned = true;
+  const lastPinned = tabs.reduce((acc, x, i) => (x.pinned && i < index ? i : acc), -1);
+  const dest = lastPinned + 1;
+  if (dest !== index) {
+    tabs.splice(index, 1);
+    tabs.splice(dest, 0, t);
+    if (activeTabIndex === index) activeTabIndex = dest;
+    else if (activeTabIndex >= dest && activeTabIndex < index) activeTabIndex++;
+  }
+  updateTabsList();
+  saveSessionState();
+  return lastPinned + 1;
+}
+
 ipcMain.handle('pin-tab', (e, index) => {
   if (index >= 0 && index < tabs.length) {
-    tabs[index].pinned = !tabs[index].pinned;
-    updateTabsList();
-    saveSessionState();
+    if (!tabs[index].pinned) pinTabToEdge(index);
+    else { tabs[index].pinned = false; updateTabsList(); saveSessionState(); }
     return { success: true, pinned: tabs[index].pinned };
   }
   return { success: false };

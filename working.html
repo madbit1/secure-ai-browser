@@ -1145,11 +1145,11 @@
             tabs.forEach(tab => {
                 const tabElement = document.createElement('div');
                 tabElement.className = 'tab' + (tab.active ? ' active' : '') + (tab.pinned ? ' pinned' : '');
-                tabElement.title = `${tab.title || 'New Tab'} — ${tab.url}${tab.pinned ? ' (right-click to unpin)' : ''}`;
+                tabElement.title = `${tab.title || 'New Tab'} — ${tab.url} (right-click to ${tab.pinned ? 'unpin' : 'pin'})`;
                 tabElement.onclick = () => switchToTab(tab.index);
-                if (tab.pinned) {
-                    tabElement.oncontextmenu = (e) => { e.preventDefault(); pinTab(tab.index, e); };
-                }
+                // Right-click any tab toggles pin — pinned tabs also lose
+                // their 📍 button so the menu is their only affordance.
+                tabElement.oncontextmenu = (e) => { e.preventDefault(); pinTab(tab.index, e); };
 
                 // drag-to-reorder
                 tabElement.draggable = true;
