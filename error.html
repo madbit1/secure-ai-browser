@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Page failed to load</title>
+<style>
+    :root {
+        --bg: #0d1117; --surface: #161b22; --border: #30363d;
+        --text: #e6edf3; --text-dim: #8b949e;
+        --accent: #58a6ff; --danger: #f85149; --warning: #d29922;
+    }
+    @media (prefers-color-scheme: light) {
+        :root {
+            --bg: #ffffff; --surface: #f6f8fa; --border: #d0d7de;
+            --text: #1f2328; --text-dim: #59636e;
+            --accent: #0969da; --danger: #d1242f; --warning: #9a6700;
+        }
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+        background: var(--bg); color: var(--text);
+        min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        padding: 24px;
+    }
+    .card {
+        max-width: 560px; width: 100%;
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: 12px; padding: 32px;
+    }
+    .icon { font-size: 40px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin-bottom: 8px; }
+    .url {
+        font-size: 12.5px; color: var(--text-dim); word-break: break-all;
+        margin-bottom: 16px; font-family: monospace;
+    }
+    .reason {
+        font-size: 14px; line-height: 1.6; color: var(--text);
+        margin-bottom: 8px;
+    }
+    .detail {
+        font-size: 12px; color: var(--text-dim);
+        margin-bottom: 24px;
+    }
+    .reason.security { color: var(--danger); }
+    .reason.security::before { content: '🛡️ '; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+        padding: 9px 18px; font-size: 13px; border-radius: 6px;
+        cursor: pointer; border: 1px solid var(--border);
+        background: var(--bg); color: var(--text);
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+    button.warn { background: var(--warning); color: #fff; border-color: transparent; }
+    button:hover { opacity: .88; }
+    .crashed { display: none; }
+</style>
+</head>
+<body>
+<div class="card">
+    <div class="icon" id="icon">⚠️</div>
+    <h1 id="title">This page couldn't be loaded</h1>
+    <div class="url" id="url"></div>
+    <p class="reason" id="reason"></p>
+    <p class="detail" id="detail"></p>
+    <div class="actions" id="actions"></div>
+</div>
+<script>
+(function () {
+    const q = new URLSearchParams(location.search);
+    const url = q.get('u') || '';
+    const code = parseInt(q.get('c') || '0', 10);
+    const desc = q.get('d') || '';
+    const crashed = q.get('crashed') === '1';
+
+    // Chromium net-error codes → human explanation. `sec` marks failures
+    // where our own protection (or the cert itself) is the cause, so the
+    // user learns WHY instead of staring at a black frame.
+    const REASONS = [
+        [[-20],  'sec', 'Blocked by Secure AI Browser protection — this site is on the tracker/malware blocklist.'],
+        [[-106], 'net', 'No internet connection. Check your network — or the kill switch may be on (Settings → Security).'],
+        [[-105, -137], 'net', 'The site address could not be found — a typo in the URL, DNS trouble, or the domain is gone.'],
+        [[-118], 'net', 'The site took too long to respond — it may be down, or your connection/VPN is slow.'],
+        [[-102], 'net', 'The site refused the connection — it may be down or blocking this network.'],
+        [[-101, -100], 'net', 'The connection was dropped before the page finished loading.'],
+        [[-130, -111], 'net', 'Proxy/Tor connection failed — check the Tor status in Settings, or your VPN.'],
+        [[-107, -135, -112], 'sec', 'The site uses an insecure or broken HTTPS setup — the browser refused to continue.'],
+        [[-138], 'sec', 'Network access to this address was denied — private/local addresses are blocked from web pages.'],
+        [[-310], 'net', 'The site redirected too many times — usually a broken redirect loop or a cookie problem.'],
+        [[-501], 'sec', 'The site sent an insecure response where a secure one was required.']
+    ];
+
+    let hit = null;
+    if (code <= -200 && code >= -299) {
+        hit = ['sec', 'The site\u2019s security certificate is invalid or can\u2019t be trusted — this can mean the site is misconfigured, or that someone is intercepting the connection.'];
+    }
+    if (!hit) {
+        for (const [codes, kind, text] of REASONS) {
+            if (codes.includes(code)) { hit = [kind, text]; break; }
+        }
+    }
+
+    const isBlocked = hit && hit[0] === 'sec' && code === -20;
+    const isCert = code <= -200 && code >= -299;
+    const title = document.getElementById('title');
+    const reason = document.getElementById('reason');
+    const detail = document.getElementById('detail');
+    const icon = document.getElementById('icon');
+    const actions = document.getElementById('actions');
+
+    document.getElementById('url').textContent = url;
+
+    if (crashed) {
+        icon.textContent = '💥';
+        title.textContent = 'This tab crashed';
+        reason.textContent = 'The page\u2019s renderer process died — usually a site bug or very heavy page. The site itself is probably fine.';
+        detail.textContent = desc;
+    } else if (hit) {
+        if (hit[0] === 'sec') { reason.classList.add('security'); icon.textContent = '🛡️'; }
+        reason.textContent = hit[1];
+        detail.textContent = desc ? 'Technical detail: ' + desc : '';
+        if (isBlocked) title.textContent = 'Blocked for your protection';
+        if (isCert) title.textContent = 'Your connection is not private';
+    } else {
+        reason.textContent = 'The page failed to load and the cause isn\u2019t clear.';
+        detail.textContent = desc ? 'Technical detail: ' + desc : '';
+    }
+
+    function btn(label, cls, fn) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (cls) b.className = cls;
+        b.addEventListener('click', fn);
+        actions.appendChild(b);
+    }
+    // Console markers are the bridge into the main process (see the
+    // @@sab-* handler in working-main.js).
+    const mark = m => console.log(m);
+
+    if (url && /^https?:/i.test(url)) {
+        btn('Try again', 'primary', () => mark('@@sab-retry@@' + encodeURIComponent(url)));
+    }
+    if (isBlocked || isCert) {
+        btn('Open anyway', 'warn', () => mark('@@sab-proceed-once@@' + encodeURIComponent(url)));
+        if (isBlocked) {
+            btn('Always trust this site', '', () => mark('@@sab-proceed@@' + encodeURIComponent(url)));
+        }
+    }
+    btn('Home', '', () => mark('@@sab-home@@'));
+})();
+</script>
+</body>
+</html>

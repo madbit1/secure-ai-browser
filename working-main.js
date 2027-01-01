@@ -295,7 +295,17 @@ let killSwitchActive = false;
 let lastExitIp = null;
 let downloadFolder = path.join(os.homedir(), 'Downloads', 'SecureBrowser');
 const navApproved = new Set();       // URLs already cleared by the threat gate
+const certApproved = new Set();      // hosts proceed-once'd past a cert error
 const navApprovedHosts = new Set();  // hosts proceed-once'd this session — the
+
+// Cert errors: default-reject (did-fail-load then shows the error page),
+// unless the user already chose "Open anyway" for this host — the error
+// page's proceed marker grants that pass.
+app.on('certificate-error', (event, _wc, url, _error, _cert, callback) => {
+  event.preventDefault();
+  const h = hostOf(url);
+  callback(!!(h && certApproved.has(h)));
+});
                                      // network layer must not re-cancel them
 
 // --- App settings (dev tools, shortcuts, context menu) — persisted ---
@@ -1476,7 +1486,16 @@ function loadInternalPage(view, url) {
 function internalPageUrl(fileUrl) {
   const u = String(fileUrl);
   const m = /^file:\/\/.+\/(home|donate|settings|privacy)\.html(#.*)?$/i.exec(u);
-  return m ? 'secure://' + m[1].toLowerCase() + (m[2] || '') : u;
+  if (m) return 'secure://' + m[1].toLowerCase() + (m[2] || '');
+  // Error page keeps the FAILED url in the address bar (like Chrome) —
+  // read it back out of the query string.
+  if (/^file:\/\/.+\/error\.html\?/i.test(u)) {
+    try {
+      const failed = new URL(u).searchParams.get('u');
+      if (failed) return failed;
+    } catch (e) { /* fall through */ }
+  }
+  return u;
 }
 
 // Loads the configured homepage into an existing view — used when there's
@@ -1586,14 +1605,22 @@ function createTab(url = '', container = 'default') {
       if (/^https?:/i.test(target)) {
         navApproved.add(target);
         const h = hostOf(target);
-        if (h) navApprovedHosts.add(h);
+        if (h) { navApprovedHosts.add(h); certApproved.add(h); }
         view.webContents.loadURL(target);
       }
+    } else if (message.startsWith('@@sab-retry@@')) {
+      // Error page "Try again" — plain reload of the failed URL, no
+      // bypass grants: a shield block just fails over to the error page
+      // again, a dead network shows the reason again.
+      const target = markerArg('@@sab-retry@@');
+      if (/^https?:/i.test(target)) view.webContents.loadURL(target);
     } else if (message.startsWith('@@sab-proceed@@')) {
       const target = markerArg('@@sab-proceed@@');
       if (/^https?:/i.test(target)) {
         try { trustAdd(new URL(target).hostname); } catch (e2) { /* malformed */ }
         navApproved.add(target);
+        const h = hostOf(target);
+        if (h) certApproved.add(h);
         view.webContents.loadURL(target);
       }
     } else if (message.startsWith('@@sab-disable-warnings@@')) {
@@ -1804,41 +1831,47 @@ function createTab(url = '', container = 'default') {
     e.preventDefault();
     const trusted = trustedHosts.has(navHost);
     (async () => {
-      // Trusted sites are still scanned — trust downgrades a flagged
-      // verdict from interstitial to a warning, never skips the check.
-      const analysis = threatDetector
-        ? await threatDetector.analyzeWebsite(navUrl)
-        : { blocked: false, protectionLevel: 'LOW', threats: [] };
-      // Adaptive protection: the detector's level follows the last verdict —
-      // stricter after threats, relaxed for clean sites
-      if (threatDetector) threatDetector.protectionLevel = analysis.protectionLevel;
-      if (mainWindow) {
-        mainWindow.webContents.send('threat-analysis',
+      try {
+        // Trusted sites are still scanned — trust downgrades a flagged
+        // verdict from interstitial to a warning, never skips the check.
+        const analysis = threatDetector
+          ? await threatDetector.analyzeWebsite(navUrl)
+          : { blocked: false, protectionLevel: 'LOW', threats: [] };
+        // Adaptive protection: the detector's level follows the last verdict —
+        // stricter after threats, relaxed for clean sites
+        if (threatDetector) threatDetector.protectionLevel = analysis.protectionLevel;
+        sendThreatAnalysis(view.webContents,
           trusted ? { ...analysis, trusted: true } : analysis);
-      }
-      // Blocklist hit on the main frame: show the interstitial instead of
-      // a bare network error (subresources are still net-cancelled).
-      const listed = blocklistHas(navHost);
-      if (listed && !analysis.threats.some(t => t.type === 'blocklist')) {
-        analysis.threats.push({
-          type: 'blocklist', severity: 'high',
-          description: 'Domain is on the shared protection list (EasyList/HaGeZi feeds)'
-        });
-        if (analysis.protectionLevel === 'LOW' || analysis.protectionLevel === 'MEDIUM') {
-          analysis.protectionLevel = 'HIGH';
+        // Blocklist hit on the main frame: show the interstitial instead of
+        // a bare network error (subresources are still net-cancelled).
+        const listed = blocklistHas(navHost);
+        if (listed && !analysis.threats.some(t => t.type === 'blocklist')) {
+          analysis.threats.push({
+            type: 'blocklist', severity: 'HIGH',
+            description: 'Domain is on the shared protection list (EasyList/HaGeZi feeds)'
+          });
+          if (analysis.protectionLevel === 'LOW' || analysis.protectionLevel === 'MEDIUM') {
+            analysis.protectionLevel = 'HIGH';
+          }
         }
-      }
-      const risky = analysis.blocked || listed ||
-        analysis.protectionLevel === 'HIGH' ||
-        analysis.protectionLevel === 'MAXIMUM';
-      // Interstitial only when warning pages are enabled — disabling them
-      // never disables the network-level blocklist or the safety badge.
-      if (risky && !trusted && appSettings.threatWarnings !== false) {
-        view.webContents.loadURL('data:text/html;charset=utf-8,' +
-          encodeURIComponent(warningPage(navUrl, analysis)));
-      } else {
+        const risky = analysis.blocked || listed ||
+          analysis.protectionLevel === 'HIGH' ||
+          analysis.protectionLevel === 'MAXIMUM';
+        // Interstitial only when warning pages are enabled — disabling them
+        // never disables the network-level blocklist or the safety badge.
+        if (risky && !trusted && appSettings.threatWarnings !== false) {
+          view.webContents.loadURL('data:text/html;charset=utf-8,' +
+            encodeURIComponent(warningPage(navUrl, analysis)));
+        } else {
+          navApproved.add(navUrl);
+          view.webContents.loadURL(navUrl);
+        }
+      } catch (err) {
+        // Fail-open: an analysis error must never strand the tab on a
+        // blank page — let the navigation through.
+        console.error('Threat gate failed, allowing navigation:', err);
         navApproved.add(navUrl);
-        view.webContents.loadURL(navUrl);
+        view.webContents.loadURL(navUrl).catch(() => {});
       }
     })();
   });
@@ -1963,6 +1996,26 @@ function createTab(url = '', container = 'default') {
     }
   };
   view.webContents.on('did-navigate', (e, u) => onNavigate(u));
+
+  // Failed navigations get a real error page instead of a black frame —
+  // the page explains WHY (blocked by protection, DNS, cert, offline…)
+  // and offers retry/proceed/home actions.
+  view.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return; // ERR_ABORTED — superseded nav
+    if (!/^https?:/i.test(validatedURL)) return;  // internal pages handle their own errors
+    const q = `?u=${encodeURIComponent(validatedURL)}&c=${errorCode}&d=${encodeURIComponent(errorDescription || '')}`;
+    view.webContents.loadFile('error.html', { search: q }).catch(() => {});
+  });
+
+  // Renderer crash — same treatment, flagged as a crash.
+  view.webContents.on('render-process-gone', (_e, details) => {
+    const u = view.webContents.getURL() || '';
+    const t = tabs.find(x => x.view === view);
+    const failed = /^https?:/i.test(u) ? u : (t && t.url) || '';
+    const q = `?crashed=1&u=${encodeURIComponent(/^https?:/i.test(failed) ? failed : '')}&d=${encodeURIComponent(details.reason || '')}`;
+    view.webContents.loadFile('error.html', { search: q }).catch(() => {});
+  });
+
   // In-page (SPA) navigations and redirect chains change the URL without
   // firing did-navigate — without these the address bar and ★ star state
   // go stale on sites like YouTube/GitHub. isMainFrame guards: iframe
@@ -2028,11 +2081,29 @@ function updateTabsList() {
   mainWindow.webContents.send('tabs-updated', tabsData);
 }
 
+// Threat verdicts are per-tab: stash on the tab and only broadcast when
+// it's the visible one — otherwise a background tab's scan overwrites the
+// badge. switchTab replays the active tab's stored verdict.
+function sendThreatAnalysis(webContents, analysis) {
+  const t = tabs.find(x => x.view && x.view.webContents === webContents);
+  if (t) t.analysis = analysis;
+  const active = tabs[activeTabIndex];
+  if (mainWindow && !mainWindow.isDestroyed() && active &&
+      active.view && active.view.webContents === webContents) {
+    mainWindow.webContents.send('threat-analysis', analysis);
+  }
+}
+
 function switchTab(index) {
   if (index >= 0 && index < tabs.length) {
     activeTabIndex = index;
     mainWindow.setBrowserView(tabs[index].view);
     layoutActiveView();
+
+    // Badge follows the newly active tab — its stored verdict, or a clean
+    // default for internal pages / not-yet-scanned tabs.
+    mainWindow.webContents.send('threat-analysis',
+      tabs[index].analysis || { blocked: false, protectionLevel: 'LOW', threats: [] });
 
     // The docked DevTools follows the active tab — staying open while the
     // user moves between pages instead of inspecting a hidden one.
@@ -3854,9 +3925,9 @@ async function aiEnrichScan(url, webContents) {
           document.documentElement.appendChild(w);
         }`);
       threatDetector.protectionLevel = 'HIGH';
-      mainWindow.webContents.send('threat-analysis', {
+      sendThreatAnalysis(webContents, {
         blocked: false, protectionLevel: 'HIGH', aiFlagged: true,
-        threats: [{ type: `AI:${verdict.category}`, severity: 'high', description: verdict.reason, source: 'ollama' }]
+        threats: [{ type: `AI:${verdict.category}`, severity: 'HIGH', description: verdict.reason, source: 'ollama' }]
       });
     }
   } catch (e) { /* AI is advisory — never break navigation */ }
@@ -4478,7 +4549,7 @@ async function scanWebsiteForThreats(url, webContents) {
     
     // Update protection level and UI
     threatDetector.protectionLevel = analysis.protectionLevel;
-    mainWindow.webContents.send('threat-analysis', analysis);
+    sendThreatAnalysis(webContents, analysis);
 
     // Local AI enrichment — runs detached so navigation isn't delayed.
     // It can escalate a clean heuristic verdict to a warning, never the
