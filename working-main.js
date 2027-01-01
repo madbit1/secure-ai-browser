@@ -397,7 +397,7 @@ function loadAppSettings() {
 
 function saveAppSettings() {
   fs.mkdirSync(path.dirname(appSettingsPath()), { recursive: true });
-  fs.writeFileSync(appSettingsPath(), JSON.stringify(appSettings, null, 2));
+  writeJsonAtomic(appSettingsPath(), appSettings);
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
@@ -847,6 +847,49 @@ function attachInputHandlers(wc) {
 // only downgrades a flagged verdict from interstitial to a warning toast.
 const trustListPath = () => path.join(app.getPath('userData'), 'trust_list.json');
 let trustedHosts = new Set();
+
+// Remembered threat verdicts — hosts the detector flagged dangerous stay
+// flagged across restarts/updates (30-day TTL, trusted hosts exempt).
+const threatStorePath = () => path.join(app.getPath('userData'), 'threat_verdicts.json');
+let rememberedThreats = new Map(); // host -> {level, types[], at}
+const THREAT_TTL = 30 * 24 * 3600 * 1000;
+
+function loadRememberedThreats() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(threatStorePath(), 'utf8'));
+    rememberedThreats = new Map(Array.isArray(raw) ? raw : []);
+    for (const [h, v] of rememberedThreats) {
+      if (Date.now() - (v.at || 0) > THREAT_TTL) rememberedThreats.delete(h);
+    }
+  } catch (e) { rememberedThreats = new Map(); }
+}
+
+function rememberThreat(host, analysis) {
+  rememberedThreats.set(host, {
+    level: analysis.protectionLevel,
+    types: (analysis.threats || []).map(t => t.type).slice(0, 8),
+    at: Date.now()
+  });
+  if (rememberedThreats.size > 500) rememberedThreats.delete(rememberedThreats.keys().next().value);
+  try { writeJsonAtomic(threatStorePath(), [...rememberedThreats]); } catch (e) { /* best effort */ }
+}
+
+function forgetThreat(host) {
+  if (rememberedThreats.delete(host)) {
+    try { writeJsonAtomic(threatStorePath(), [...rememberedThreats]); } catch (e) { /* best effort */ }
+  }
+}
+
+// Crash-safe JSON write — tmp file + rename. A plain writeFileSync that
+// gets force-killed mid-write (auto-update, taskkill) leaves a truncated
+// file; the reader then throws and quietly falls back to defaults, which
+// is exactly how sessions/trust looked "wiped" after updates.
+function writeJsonAtomic(file, data) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file);
+}
+
 let blockSet = new Set(); // populated from plugin_list.json at session setup
 
 // The merged feeds occasionally swallow entire platform/CDN apex domains
@@ -897,13 +940,14 @@ function trustAdd(host) {
   if (!trustedHosts.has(host)) {
     trustedHosts.add(host);
     fs.mkdirSync(path.dirname(trustListPath()), { recursive: true });
-    fs.writeFileSync(trustListPath(), JSON.stringify([...trustedHosts].sort(), null, 2));
+    writeJsonAtomic(trustListPath(), [...trustedHosts].sort());
+    forgetThreat(host); // trusting overrides a remembered verdict
   }
 }
 
 function trustRemove(host) {
   if (trustedHosts.delete(host)) {
-    fs.writeFileSync(trustListPath(), JSON.stringify([...trustedHosts].sort(), null, 2));
+    writeJsonAtomic(trustListPath(), [...trustedHosts].sort());
   }
 }
 
@@ -957,7 +1001,7 @@ async function refreshRemoteBlocklist() {
     }
     if (domains.size < 10000) throw new Error('upstream list suspiciously small — not caching');
     const cache = { fetchedAt: new Date().toISOString(), source: 'StevenBlack/hosts', domains: [...domains] };
-    fs.writeFileSync(remoteBlocklistPath(), JSON.stringify(cache));
+    writeJsonAtomic(remoteBlocklistPath(), cache);
     blockSet = new Set(loadBlocklist());
     return { ok: true, count: domains.size, fetchedAt: cache.fetchedAt };
   } catch (e) {
@@ -1043,7 +1087,7 @@ try {
 } catch (e) { /* none yet */ }
 function saveCompatHosts() {
   try {
-    fs.writeFileSync(compatPath(), JSON.stringify({ hosts: [...compatHosts], seeded: compatSeeded }));
+    writeJsonAtomic(compatPath(), { hosts: [...compatHosts], seeded: compatSeeded });
   } catch (e) { /* best effort */ }
 }
 if (!compatSeeded) {
@@ -1180,6 +1224,7 @@ ipcMain.handle('update:state', () => updateState);
 function createWindow() {
   // Initialize AI threat detector and cookie handler
   threatDetector = new AIThreatDetector();
+  loadRememberedThreats();
   cookieHandler = new SmartCookieHandler();
   
   // Enhanced IP protection
@@ -1996,17 +2041,19 @@ const closedTabs = []; // Ctrl+Shift+T reopen stack
 const sessionPath = () => path.join(app.getPath('userData'), 'session.json');
 let sessionSaveTimer = null;
 
+function writeSessionNow() {
+  try {
+    const state = tabs
+      .filter(t => /^(https?|secure):/i.test(t.url || ''))
+      .map(t => ({ url: t.url, pinned: !!t.pinned, container: t.container || 'default' }));
+    fs.mkdirSync(path.dirname(sessionPath()), { recursive: true });
+    writeJsonAtomic(sessionPath(), state);
+  } catch (e) { /* best effort */ }
+}
+
 function saveSessionState() {
   if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
-  sessionSaveTimer = setTimeout(() => {
-    try {
-      const state = tabs
-        .filter(t => /^(https?|secure):/i.test(t.url || ''))
-        .map(t => ({ url: t.url, pinned: !!t.pinned, container: t.container || 'default' }));
-      fs.mkdirSync(path.dirname(sessionPath()), { recursive: true });
-      fs.writeFileSync(sessionPath(), JSON.stringify(state));
-    } catch (e) { /* best effort */ }
-  }, 500);
+  sessionSaveTimer = setTimeout(writeSessionNow, 500);
 }
 
 function restoreSession() {
@@ -2764,7 +2811,10 @@ async function maybePersistVaultAutoUnlock() {
     }
     const r = await (await getVault()).exportDataKey();
     if (!r.ok) { clearVaultAutoUnlock(); return; } // e.g. two-factor on
-    fs.writeFileSync(vaultAutoPath(), safeStorage.encryptString(r.dataKey));
+    const blob = safeStorage.encryptString(r.dataKey);
+    const tmp = vaultAutoPath() + '.tmp';
+    fs.writeFileSync(tmp, blob);
+    fs.renameSync(tmp, vaultAutoPath());
   } catch (e) { clearVaultAutoUnlock(); }
 }
 // Boot-time restore: feed the wrapped key back once the chrome is up.
@@ -2883,7 +2933,7 @@ try {
   neverSaveHosts = new Set(JSON.parse(fs.readFileSync(neverSavePath(), 'utf8')));
 } catch (e) { /* first run */ }
 function persistNeverSave() {
-  try { fs.writeFileSync(neverSavePath(), JSON.stringify([...neverSaveHosts])); } catch (e) {}
+  try { writeJsonAtomic(neverSavePath(), [...neverSaveHosts]); } catch (e) {}
 }
 const pendingLogins = new Map(); // id -> { host, username, password, existingId, timer }
 
@@ -3036,7 +3086,7 @@ function persistExtension(ext) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     data.enabled = ext.enabled;
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
+    writeJsonAtomic(file, data);
   } catch (e) { /* best effort */ }
 }
 
@@ -4326,8 +4376,17 @@ async function scanWebsiteForThreats(url, webContents) {
     `);
     
     const analysis = await threatDetector.analyzeWebsite(url, content, scripts);
-    
+
     const scanHost = hostOf(url);
+    // Persist fresh blocked verdicts; re-flag hosts we already remembered
+    // if this scan came back clean (heuristics are per-page, memory lasts).
+    if (analysis.blocked) {
+      rememberThreat(scanHost, analysis);
+    } else if (rememberedThreats.has(scanHost) && !trustedHosts.has(scanHost)) {
+      const rv = rememberedThreats.get(scanHost);
+      if (Date.now() - rv.at <= THREAT_TTL) analysis.blocked = true;
+      else rememberedThreats.delete(scanHost);
+    }
     const scanDismissed = (warnDismissed.get(webContents.id) || new Set()).has(scanHost);
     if (analysis.blocked && !scanDismissed && !trustedHosts.has(scanHost)) {
       // Dismissable overlay ON the page — not a dead-end replacement page.
@@ -5058,6 +5117,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  // Flush any pending debounced session write — quitAndInstall/taskkill
+  // doesn't wait 500ms for the timer.
+  if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
+  writeSessionNow();
   if (torEnabled) {
     backendCall('post', '/tor/stop', 3000).catch(() => {});
   }
