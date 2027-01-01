@@ -402,10 +402,10 @@ function saveAppSettings() {
 
 ipcMain.handle('app:get-version', () => app.getVersion());
 // Auto builds stamp the CI run number into the patch slot — 2+ digits
-// there means "Build N"; manual releases keep small patch numbers.
+// there means a build; manual releases keep small patch numbers.
 function versionLabel() {
   const m = /^\d+\.\d+\.(\d{2,})$/.exec(app.getVersion());
-  return m ? 'Build ' + m[1] : 'v' + app.getVersion();
+  return m ? 'ver' + m[1] : 'v' + app.getVersion();
 }
 // Clean restart — for settings that only apply at startup (GPU mode, etc.)
 // Whitelisted restart flags — recovery flows only; the renderer can never
