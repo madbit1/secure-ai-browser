@@ -1546,7 +1546,18 @@ function createTab(url = '', container = 'default') {
       (base === 'secure://home' && (t.url || '').startsWith('secure://donate')));
     if (idx >= 0) {
       switchTab(idx);
-      if (url.includes('#')) loadInternalPage(tabs[idx].view, url);
+      if (url.includes('#')) {
+        loadInternalPage(tabs[idx].view, url);
+        // If home.html is already loaded this is a hash-only nav — no
+        // reload, and if the hash is unchanged not even hashchange fires.
+        // Ask the page to open the section directly instead of relying
+        // on the URL deep-link (which is why it looked like a dead click).
+        if (url.split('#')[1] === 'support') {
+          tabs[idx].view.webContents
+            .executeJavaScript('try { showSupport && showSupport(); } catch (e) {}')
+            .catch(() => {});
+        }
+      }
       return;
     }
   }

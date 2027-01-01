@@ -650,8 +650,12 @@
     document.getElementById('tileSupport')?.addEventListener('click', (e) => {
         e.preventDefault(); showSupport();
     });
-    // Deep link: secure://home#support arrives with the hash set.
+    // Deep link: secure://home#support arrives with the hash set — and a
+    // hash-only navigation on an already-loaded page fires hashchange.
     if (location.hash === '#support') showSupport();
+    window.addEventListener('hashchange', () => {
+        if (location.hash === '#support') showSupport();
+    });
 </script>
 </body>
 </html>
