@@ -4256,6 +4256,27 @@ ipcMain.handle('pin-tab', (e, index) => {
   return { success: false };
 });
 
+// Right-click on a tab → native menu with Pin/Unpin (labeled for the
+// current state) plus Close — mirrors Chrome's tab context menu.
+ipcMain.handle('tab-menu', (_e, { index, pinned }) => {
+  if (index < 0 || index >= tabs.length || !mainWindow || mainWindow.isDestroyed()) {
+    return { success: false };
+  }
+  const menu = new Menu();
+  menu.append(new MenuItem({
+    label: pinned ? 'Unpin tab' : 'Pin tab',
+    click: () => {
+      if (!tabs[index]) return;
+      if (!tabs[index].pinned) pinTabToEdge(index);
+      else { tabs[index].pinned = false; updateTabsList(); saveSessionState(); }
+    }
+  }));
+  menu.append(new MenuItem({ type: 'separator' }));
+  menu.append(new MenuItem({ label: 'Close tab', click: () => closeTab(index) }));
+  menu.popup({ window: mainWindow });
+  return { success: true };
+});
+
 ipcMain.handle('open-download-folder', () => {
   shell.openPath(downloadFolder);
   return { success: true, path: downloadFolder };

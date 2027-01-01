@@ -1147,9 +1147,14 @@
                 tabElement.className = 'tab' + (tab.active ? ' active' : '') + (tab.pinned ? ' pinned' : '');
                 tabElement.title = `${tab.title || 'New Tab'} — ${tab.url} (right-click to ${tab.pinned ? 'unpin' : 'pin'})`;
                 tabElement.onclick = () => switchToTab(tab.index);
-                // Right-click any tab toggles pin — pinned tabs also lose
-                // their 📍 button so the menu is their only affordance.
-                tabElement.oncontextmenu = (e) => { e.preventDefault(); pinTab(tab.index, e); };
+                // Right-click any tab → Pin/Unpin + Close menu (native,
+                // labeled for the tab's current state).
+                tabElement.oncontextmenu = (e) => {
+                    e.preventDefault();
+                    if (window.browserAPI && window.browserAPI.tabMenu) {
+                        window.browserAPI.tabMenu(tab.index, tab.pinned);
+                    }
+                };
 
                 // drag-to-reorder
                 tabElement.draggable = true;

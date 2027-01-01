@@ -56,6 +56,7 @@ const browserAPI = {
   
   // Tab management
   pinTab: (index) => ipcRenderer.invoke('pin-tab', index),
+  tabMenu: (index, pinned) => ipcRenderer.invoke('tab-menu', { index, pinned }),
   
   // Download management
   openDownloadFolder: () => ipcRenderer.invoke('open-download-folder'),
