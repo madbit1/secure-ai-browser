@@ -1305,7 +1305,13 @@ function setupAutoUpdate() {
   });
   autoUpdater.on('error', e => updateSend('error', { message: String(e.message || e) }));
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
-  setTimeout(check, 15000);               // don't fight app startup
+  // Check as soon as the window is usable — waiting 15s meant the
+  // "downloading" toast could fire before anyone could see it. Keep a
+  // fallback timer for windows that never signal ready-to-show.
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.once('ready-to-show', () => setTimeout(check, 1500));
+  }
+  setTimeout(check, 10000);
   setInterval(check, 6 * 3600 * 1000);    // then every 6h
 }
 

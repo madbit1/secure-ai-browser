@@ -823,12 +823,15 @@
                     }
                 }
             });
-            // If chrome reloaded after the download finished, restore the button
+            // If chrome reloaded mid-update, restore whatever state it
+            // landed in — not just the finished-download button.
             if (window.browserAPI.updateState) {
                 window.browserAPI.updateState().then(s => {
                     if (s === 'downloaded') {
                         const btn = document.getElementById('updateBtn');
                         if (btn) btn.style.display = '';
+                    } else if (s === 'available' || s === 'downloading' || s === 'checking') {
+                        showUpdateRing(true);
                     }
                 });
             }
