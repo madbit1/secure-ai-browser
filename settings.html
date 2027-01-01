@@ -3750,8 +3750,9 @@
         }
         if (window.browserAPI && window.browserAPI.appVersion) {
             window.browserAPI.appVersion().then(v => {
-                // 0.3.N where N is the CI build number — show "Build N"
-                const m = /^0\.3\.(\d+)$/.exec(v);
+                // Auto builds carry the CI run number in the patch slot
+                // (2+ digits) — show "Build N"; manual versions stay vX.Y.Z
+                const m = /^\d+\.\d+\.(\d{2,})$/.exec(v);
                 const label = m ? ' Build ' + m[1] : ' v' + v;
                 const el = document.getElementById('aboutVersion');
                 if (el) el.textContent = label;

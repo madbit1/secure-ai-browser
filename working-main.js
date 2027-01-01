@@ -398,9 +398,10 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
-// 0.3.N where N is the CI build number — display as "Build N".
+// Auto builds stamp the CI run number into the patch slot — 2+ digits
+// there means "Build N"; manual releases keep small patch numbers.
 function versionLabel() {
-  const m = /^0\.3\.(\d+)$/.exec(app.getVersion());
+  const m = /^\d+\.\d+\.(\d{2,})$/.exec(app.getVersion());
   return m ? 'Build ' + m[1] : 'v' + app.getVersion();
 }
 // Clean restart — for settings that only apply at startup (GPU mode, etc.)
