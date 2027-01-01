@@ -1724,7 +1724,7 @@
             const existingFav = ei > -1 ? favorites[ei] : null;
             if (existingFav) {
                 markFavDeleted(url);
-                favorites = favorites.filter(fav => fav !== existingFav);
+                favorites = favorites.filter(f => favKey(f.url) !== favKey(existingFav.url));
                 starBtn.innerHTML = '☆';
                 starBtn.style.color = '#666';
                 updateFavoritesList();
@@ -1750,10 +1750,19 @@
             }
         }
 
-        function showAddToFavoritesDialog() {
+        async function showAddToFavoritesDialog() {
             const url = document.getElementById('urlInput').value;
-            const title = currentTabs.find(tab => tab.active)?.title || 'New Tab';
             if (!url) return;
+            // Title from the live page first — the tabs-updated cache can be
+            // stale ("New Tab" forever on pages whose title event raced).
+            let title = currentTabs.find(tab => tab.active)?.title || '';
+            try {
+                if (window.browserAPI && window.browserAPI.appActiveTab) {
+                    const at = await window.browserAPI.appActiveTab();
+                    if (at && at.title) title = at.title;
+                }
+            } catch (e) { /* fall back to cached */ }
+            if (!title) title = 'New Tab';
             const existing = favorites.find(fav => favKey(fav.url) === favKey(url));
             
             // Hide the page view so this dialog is visible (it paints over us)
@@ -1779,7 +1788,7 @@
                 <h3 style="margin: 0 0 15px 0; color: var(--text);">${existing ? '★ Edit Favorite' : '⭐ Add to Favorites'}</h3>
                 <div style="margin-bottom: 15px;">
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">Title:</label>
-                    <input type="text" id="favTitle" value="${title}" style="${dlgInput}">
+                    <input type="text" id="favTitle" value="${escapeHtml(title)}" style="${dlgInput}">
                 </div>
                 <div style="margin-bottom: 15px;">
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">Folder:</label>
@@ -1853,7 +1862,7 @@
             const existing = favorites.find(f => favKey(f.url) === key);
             if (existing) {
                 markFavDeleted(url);
-                favorites = favorites.filter(f => f !== existing);
+                favorites = favorites.filter(f => favKey(f.url) !== key);
                 saveFavorites();
                 updateFavoritesList();
                 updateStarButton();
@@ -2057,7 +2066,11 @@
                     pin.title = fav.pinned ? 'Unpin — remove from top picks' : 'Pin — top of Ctrl+K list & favorites bar';
                     pin.onclick = e => {
                         e.stopPropagation();
-                        fav.pinned = !fav.pinned;
+                        // Mutate the LIVE entry — this row's fav object can
+                        // be orphaned if the array was replaced since render.
+                        const live = favorites.find(f => favKey(f.url) === favKey(fav.url));
+                        if (!live) return;
+                        live.pinned = !live.pinned;
                         saveFavorites();
                         updateFavoritesList();
                         renderFavDropdown();
@@ -2069,7 +2082,12 @@
                     del.onclick = e => {
                         e.stopPropagation();
                         markFavDeleted(fav.url);
-                        favorites.splice(favorites.indexOf(fav), 1);
+                        // Look up by key, never by object reference — the
+                        // favorites array gets REPLACED (filter/loadFavorites)
+                        // and a stale ref makes indexOf() return -1, which
+                        // splice(-1,1) turns into deleting the LAST favorite.
+                        const gi = favorites.findIndex(f => favKey(f.url) === favKey(fav.url));
+                        if (gi > -1) favorites.splice(gi, 1);
                         saveFavorites();
                         updateFavoritesList();
                         updateStarButton();
@@ -2315,7 +2333,7 @@
                     deleteBtn.onclick = (e) => {
                         e.stopPropagation();
                         e.preventDefault(); // the × sits INSIDE the favitem:// anchor — without this the default navigation still fires
-                        const globalIndex = favorites.findIndex(f => f.url === fav.url);
+                        const globalIndex = favorites.findIndex(f => favKey(f.url) === favKey(fav.url));
                         if (globalIndex > -1) {
                             markFavDeleted(fav.url);
                             favorites.splice(globalIndex, 1);

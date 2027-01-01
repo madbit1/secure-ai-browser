@@ -119,6 +119,7 @@ const browserAPI = {
   voteGet: (domain) => ipcRenderer.invoke('vote:get', domain),
   voteCast: (domain, vote) => ipcRenderer.invoke('vote:cast', { domain, vote }),
   appGetSettings: () => ipcRenderer.invoke('app:get-settings'),
+  appActiveTab: () => ipcRenderer.invoke('app:active-tab'),
   donorStatus: () => ipcRenderer.invoke('donor:status'),
   appRelaunch: (flags) => ipcRenderer.invoke('app:relaunch', flags),
   appSafeMode: () => ipcRenderer.invoke('app:safe-mode'),

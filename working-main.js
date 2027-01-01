@@ -470,6 +470,13 @@ ipcMain.handle('app:relaunch', (_e, flags) => {
 ipcMain.handle('app:safe-mode', () => SAFE_MODE);
 // Settings/tools pages run in a separate BrowserView — they can't reach the
 // chrome's DOM, so the active tab's URL has to come from here.
+ipcMain.handle('app:active-tab', () => {
+  const t = tabs[activeTabIndex];
+  if (!t || !t.view || t.view.webContents.isDestroyed()) return null;
+  // getTitle() is the page's live committed title — t.title is only as
+  // fresh as the last page-title-updated event.
+  return { url: t.url, title: t.view.webContents.getTitle() || t.title };
+});
 ipcMain.handle('app:active-url', () =>
   (activeTabIndex >= 0 && tabs[activeTabIndex]) ? tabs[activeTabIndex].url : '');
 ipcMain.handle('app:get-settings', () => appSettings);
