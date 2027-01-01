@@ -739,7 +739,7 @@
             <button class="vote-btn" id="reportSiteBtn" onclick="reportBrokenSite()" style="margin-left:8px;" title="File a pre-filled report on GitHub — URL and version are included automatically">📝 Report broken site</button>
         </div>
         <div style="margin-top:8px;">
-            <span id="whyCheck" onclick="document.getElementById('whyCheckBody').classList.toggle('open')">Why do we check this? ▾</span>
+            <span id="whyCheck" onclick="toggleWhyCheck()">Why do we check this? ▾</span>
             <div id="whyCheckBody">
                 <b>What we do:</b> every site is checked against a large shared list of known tracker, malware and
                 phishing domains, plus heuristics for suspicious scripts and fingerprinting — and optionally a local
@@ -1483,6 +1483,22 @@
         function currentHost() {
             try { return new URL(document.getElementById('urlInput').value).hostname.toLowerCase(); }
             catch (e) { return ''; }
+        }
+
+        // "Why do we check this" — toggles the explainer AND re-measures
+        // the sheet height: the panel was sized at open, so expanding
+        // content otherwise opens below the visible area and looks dead.
+        function toggleWhyCheck() {
+            const body = document.getElementById('whyCheckBody');
+            body.classList.toggle('open');
+            document.getElementById('whyCheck').textContent =
+                body.classList.contains('open') ? 'Why do we check this? ▴' : 'Why do we check this? ▾';
+            requestAnimationFrame(() => {
+                const panel = document.getElementById('safetyPanel');
+                if (panel.classList.contains('open') && window.browserAPI.setChromeSheet) {
+                    window.browserAPI.setChromeSheet(Math.min(400, panel.offsetHeight));
+                }
+            });
         }
 
         async function toggleSafetyPanel() {
