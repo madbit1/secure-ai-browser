@@ -278,6 +278,7 @@
         .vote-btn.selected { border-color:var(--accent); background:var(--accent-dim); }
         #whyCheck { cursor:pointer; color:var(--accent); font-size:12px; }
         #whyCheckBody { display:none; margin-top:8px; color:var(--text-dim); line-height:1.6; font-size:12px; background:var(--bg); border-radius:8px; padding:10px; }
+        #whyCheckBody.open { display:block; }
 
         .pin-btn {
             margin-right: 4px;
@@ -738,14 +739,16 @@
             <button class="vote-btn" id="reportSiteBtn" onclick="reportBrokenSite()" style="margin-left:8px;" title="File a pre-filled report on GitHub — URL and version are included automatically">📝 Report broken site</button>
         </div>
         <div style="margin-top:8px;">
-            <span id="whyCheck" onclick="document.getElementById('whyCheckBody').style.display=document.getElementById('whyCheckBody').style.display==='none'?'block':'none'">Why do we check this? ▾</span>
+            <span id="whyCheck" onclick="document.getElementById('whyCheckBody').classList.toggle('open')">Why do we check this? ▾</span>
             <div id="whyCheckBody">
-                Browsers are the most common way devices get compromised: malicious sites can try to run harmful
-                scripts, imitate login pages to steal passwords, or quietly track you across the web. We check every
-                page for known-bad domains, suspicious scripts and fingerprinting attempts, plus an optional local AI
-                review — all before anything is shown to you as risky. <b>A green result isn't a guarantee</b> — it means
-                none of our checks found a problem. Always take care with passwords and payment details on sites you
-                don't know. The goal is to keep you informed, not alarmed.
+                <b>What we do:</b> every site is checked against a large shared list of known tracker, malware and
+                phishing domains, plus heuristics for suspicious scripts and fingerprinting — and optionally a local
+                AI review. Everything runs on your device; nothing you browse is sent anywhere for these checks.
+                <br><br>
+                <b>Honest limits:</b> "Looking safe" means our checks found nothing — it is not a guarantee a site is
+                trustworthy. New scams appear faster than any list can track. If something feels off — an odd URL,
+                pressure to act quickly, unexpected requests for passwords or cards — trust that instinct and leave.
+                You always decide whether to proceed; we just give you the signal to decide with.
             </div>
         </div>
     </div>
