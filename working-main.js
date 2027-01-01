@@ -398,6 +398,11 @@ function saveAppSettings() {
 }
 
 ipcMain.handle('app:get-version', () => app.getVersion());
+// 0.3.N where N is the CI build number — display as "Build N".
+function versionLabel() {
+  const m = /^0\.3\.(\d+)$/.exec(app.getVersion());
+  return m ? 'Build ' + m[1] : 'v' + app.getVersion();
+}
 // Clean restart — for settings that only apply at startup (GPU mode, etc.)
 // Whitelisted restart flags — recovery flows only; the renderer can never
 // pass arbitrary argv through this.
@@ -1298,7 +1303,7 @@ function createWindow() {
         { type: 'separator' },
         { label: 'About Secure AI Browser', click: () => dialog.showMessageBox(mainWindow, {
             title: 'About',
-            message: `Secure AI Browser v${app.getVersion()}`,
+            message: `Secure AI Browser ${versionLabel()}`,
             detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}\nStylish Future Technologies`
           }) }
       ]

@@ -2,7 +2,9 @@
 # electron-updater feed. Currently unsigned — no free code-signing path
 # clears SmartScreen (SignPath Foundation requires demonstrated adoption).
 #
-# Then: push a tag (git tag v0.1.0 && git push --tags) or run manually
+# Every push to main = one public build: version becomes 0.3.<CI run#>
+# and the release publishes as tag build-<N> / title "Build <N>".
+# Manual v* tags still work unchanged.
 # from the Actions tab. The installer lands on the GitHub Release.
 #
 # Caveat: this builds on a GitHub runner, so backend/.venv won't exist.
@@ -19,6 +21,7 @@ permissions:
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 jobs:
@@ -37,6 +40,14 @@ jobs:
           python-version: '3.12'
 
       - run: npm ci
+
+      # Every main push = one public build. Version keeps the 0.3 line and
+      # the patch slot is the CI run number — monotonic for the updater,
+      # zero manual versioning.
+      - name: Stamp build number into version
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/build-')
+        shell: pwsh
+        run: node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version='0.3.${{ github.run_number }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('version -> '+p.version)"
 
       # dist/*.exe are LFS-tracked; checkout leaves pointer stubs that the
       # release glob would attach as broken assets. Remove them pre-build.
@@ -71,9 +82,11 @@ jobs:
       # installer + blockmap. electron-updater checks this on launch and
       # every 6h.
       - name: Publish GitHub Release (update feed)
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build {0}', github.run_number) }}
           files: |
             dist/latest.yml
             dist/*.exe

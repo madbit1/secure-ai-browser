@@ -3750,10 +3750,13 @@
         }
         if (window.browserAPI && window.browserAPI.appVersion) {
             window.browserAPI.appVersion().then(v => {
+                // 0.3.N where N is the CI build number — show "Build N"
+                const m = /^0\.3\.(\d+)$/.exec(v);
+                const label = m ? ' Build ' + m[1] : ' v' + v;
                 const el = document.getElementById('aboutVersion');
-                if (el) el.textContent = ' v' + v;
+                if (el) el.textContent = label;
                 const hdr = document.getElementById('hdrVersion');
-                if (hdr) hdr.textContent = 'v' + v;
+                if (hdr) hdr.textContent = label.trim();
             });
         }
 
