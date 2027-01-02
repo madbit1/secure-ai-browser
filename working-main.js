@@ -4487,9 +4487,11 @@ ipcMain.handle('fav:pushToBrowsers', (_e, payload) => {
   }
   return { ok: true, running: [], results };
 });
-// protection) — all we can do is open the Settings page for them.
+// protection) — all we can do is open the Settings page for them. The
+// registeredAppMachine parameter deep-links straight to THIS app's page
+// (where the one-click "Set default" button lives) instead of the full list.
 ipcMain.handle('open-default-apps', () => {
-  shell.openExternal('ms-settings:defaultapps');
+  shell.openExternal('ms-settings:defaultapps?registeredAppMachine=Secure%20AI%20Browser');
   return true;
 });
 
@@ -5448,14 +5450,14 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = ['light', 'dark', 'system'].includes(appSettings.themeMode)
     ? appSettings.themeMode : 'system';
   applyHostResolver();
-  // Register as an http(s) handler so Windows offers us in Default Apps and
-  // routes links here. Packaged only — dev would register electron.exe.
+  // Windows Widgets/News hardcode microsoft-edge: links regardless of the
+  // default browser — claiming the scheme routes them here. (http/https are
+  // deliberately NOT claimed this way: setAsDefaultProtocolClient writes
+  // bare HKCU class keys that do nothing on Win10+ — real registration is
+  // the installer's StartMenuInternet client entry, and default status is
+  // the user's click in Settings, not something an app may take.)
   if (app.isPackaged) {
     try {
-      app.setAsDefaultProtocolClient('http');
-      app.setAsDefaultProtocolClient('https');
-      // Windows Widgets/News hardcode microsoft-edge: links regardless of
-      // the default browser — claiming the scheme routes them here.
       app.setAsDefaultProtocolClient('microsoft-edge');
     } catch (e) { /* registry write best-effort */ }
   }

@@ -58,6 +58,36 @@ jobs:
         shell: pwsh
         run: Remove-Item dist/*.exe, dist/*.blockmap, dist/latest.yml, dist/builder-debug.yml -Force -ErrorAction SilentlyContinue
 
+      # backend/tor/ is gitignored (large binaries) but the installer is
+      # broken without it — fetch the pinned Tor expert bundle and lay it
+      # out exactly like the dev tree. Hash-pinned: a silent upstream swap
+      # fails the build instead of shipping unverified binaries.
+      - name: Fetch pinned Tor expert bundle
+        shell: pwsh
+        run: |
+          $ver = '16.0.4'
+          $want = 'A604C095282582FB7A466A47C945715F0EA148CBE8BBFE71A070970C702DBBD9'
+          $url = "https://dist.torproject.org/torbrowser/$ver/tor-expert-bundle-windows-x86_64-$ver.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile teb.tar.gz
+          $got = (Get-FileHash teb.tar.gz -Algorithm SHA256).Hash
+          if ($got -ne $want) { Write-Error "FATAL: tor bundle hash mismatch — got $got"; exit 1 }
+          tar xzf teb.tar.gz
+          New-Item -ItemType Directory -Force backend/tor | Out-Null
+          Copy-Item tor/tor.exe, tor/tor-gencert.exe backend/tor/
+          Copy-Item -Recurse tor/pluggable_transports backend/tor/
+          if (-not (Test-Path backend/tor/tor.exe)) { Write-Error 'FATAL: tor.exe missing after extract'; exit 1 }
+
+      # backend/.venv is likewise gitignored — without it the installed
+      # backend can't start at all (no fastapi/uvicorn). Build it the same
+      # way the local dev tree has it so electron-builder bundles it.
+      - name: Provision backend venv
+        shell: pwsh
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/Scripts/python.exe -m pip install --quiet --upgrade pip
+          backend/.venv/Scripts/python.exe -m pip install --quiet -r backend/requirements.txt
+          if (-not (Test-Path backend/.venv/Scripts/pythonw.exe)) { Write-Error 'FATAL: venv provisioning failed'; exit 1 }
+
       - name: Build installer
         # Call the builder CLI directly — the `electron-builder` bin shim has
         # silently exited 0 producing no output (both locally and in CI —
@@ -67,12 +97,17 @@ jobs:
 
       # Hard gate: never let a silent no-op build publish an empty release
       # again. If dist/ has no real installer, fail BEFORE the release step.
+      # tor.exe and the venv are checked INSIDE the package — an installer
+      # without them auto-updates users into a broken browser (build-108).
       - name: Verify installer exists
         shell: pwsh
         run: |
           $exe = Get-Item dist/*.exe -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 10MB }
           if (-not $exe) { Write-Error "FATAL: no installer in dist/ — build produced nothing"; exit 1 }
           Write-Output "installer OK: $($exe.Name) ($([math]::Round($exe.Length/1MB))MB)"
+          if (-not (Test-Path 'dist/win-unpacked/resources/app/backend/tor/tor.exe')) { Write-Error 'FATAL: tor.exe missing from package — refusing to publish a broken update'; exit 1 }
+          if (-not (Test-Path 'dist/win-unpacked/resources/app/backend/.venv/Scripts/pythonw.exe')) { Write-Error 'FATAL: backend venv missing from package — refusing to publish a broken update'; exit 1 }
+          Write-Output 'package completeness OK: tor + venv present'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
