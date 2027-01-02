@@ -2608,11 +2608,17 @@ async function ensureBackend() {
   // -I (isolated): ignore user site-packages, PYTHONPATH and python env
   // vars — a stale package in the machine's roaming profile otherwise
   // shadows the bundled ones and kills the backend on startup (build-110).
+  // stdout/stderr go to a persistent log — 'ignore' means a crashing backend
+  // exits silently and there is nothing to diagnose (today's tor outage was
+  // debuggable only by manually re-running the binary).
+  let logFd;
+  try { logFd = fs.openSync(path.join(app.getPath('userData'), 'backend.log'), 'a'); } catch (e) { /* fall back to ignore */ }
   backendProc = spawn(py, ['-I', '-m', 'backend.main'], {
     cwd: __dirname,
-    stdio: 'ignore',
+    stdio: logFd != null ? ['ignore', logFd, logFd] : 'ignore',
     windowsHide: true
   });
+  if (logFd != null) fs.closeSync(logFd); // child holds its own dup
   backendProc.on('error', () => { backendProc = null; });
 
   const deadline = Date.now() + 30000;
@@ -2627,12 +2633,25 @@ async function ensureBackend() {
   return false;
 }
 
+// If the backend dies mid-session nothing used to respawn it — every
+// backend-powered feature (tor controls, scanning) silently failed until
+// the next browser restart. Re-ensure once per failure burst, then retry.
+let reensurePromise = null;
 async function backendCall(method, urlPath, timeout = 30000, data) {
   try {
     const res = await axios({ method, url: `${BACKEND_URL}${urlPath}`, timeout, data });
     return res.data;
   } catch (err) {
-    return { error: err.message };
+    if (!reensurePromise) {
+      reensurePromise = ensureBackend().finally(() => { reensurePromise = null; });
+    }
+    await reensurePromise;
+    try {
+      const res = await axios({ method, url: `${BACKEND_URL}${urlPath}`, timeout, data });
+      return res.data;
+    } catch (err2) {
+      return { error: err2.message };
+    }
   }
 }
 
