@@ -1020,6 +1020,37 @@ function blocklistHas(hostname) {
   return false;
 }
 
+// Navigation warnings are a different question than request blocking.
+// The trackers/ads groups are SUBRESOURCE lists — domains embedded by
+// other sites, never meant to be visited — so treating membership as
+// "this site is harmful" floods users with false positives on legitimate
+// sites that merely serve ads (startpage.com was exactly this). Only the
+// malware groups mean the site itself is dangerous. The upstream remote
+// list is ad/tracker-dominated too — excluded from nav verdicts.
+const NAV_WARNING_GROUPS = new Set(['malware', 'malware_scam']);
+let navBlockSet = new Set();
+
+function loadNavBlocklist() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'backend', 'plugin_list.json'), 'utf8');
+    const data = JSON.parse(raw);
+    return new Set(Object.entries(data.lists || {})
+      .filter(([g]) => NAV_WARNING_GROUPS.has(g))
+      .flatMap(([, arr]) => arr));
+  } catch (e) { return new Set(); }
+}
+
+function navBlocklistHas(hostname) {
+  const parts = String(hostname || '').split('.');
+  for (let i = 0; i < parts.length - 1; i++) {
+    const suffix = parts.slice(i).join('.');
+    if (BLOCKLIST_EXEMPT.has(suffix)) return false;
+    if (BLOCKLIST_APEX_ALLOW.has(suffix)) continue;
+    if (navBlockSet.has(suffix)) return true;
+  }
+  return false;
+}
+
 function loadTrustList() {
   try {
     const hosts = JSON.parse(fs.readFileSync(trustListPath(), 'utf8'));
@@ -1139,17 +1170,27 @@ function warningPage(url, analysis) {
   const topWhy = threats.length
     ? (THREAT_WHY[threats[0].type] || threats[0].description)
     : 'Its address or behaviour matched a risky pattern in our checks.';
-  return `<html><head><title>Site warning</title></head>
+  // data: URLs get no external CSS injection (the slim-scrollbar pass only
+  // covers http/https), so this page ships its own — including button layout
+  // that wraps instead of overlapping at narrow widths.
+  const btn = 'display:inline-block;padding:10px 20px;color:#fff;border-radius:6px;text-decoration:none;margin:4px 10px 4px 0;';
+  return `<html><head><title>Site warning</title>
+  <style>
+    * { scrollbar-width: thin; scrollbar-color: rgba(150,163,182,.55) transparent; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(150,163,182,.55); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+  </style></head>
   <body style="font-family:Arial,sans-serif;background:#0d1117;color:#e6edf3;padding:40px;max-width:720px;margin:auto;">
     <h1 style="color:#f85149;">${isBlocked ? '⛔ Dangerous site blocked' : '⚠️ Suspicious site'}</h1>
     <p style="word-break:break-all;"><b>${escapeHtml(url)}</b></p>
     <p>Threat level: <b>${escapeHtml(analysis.protectionLevel)}</b></p>
     <p style="background:#1c2128;border-radius:6px;padding:12px;"><b>Why you're seeing this:</b> ${escapeHtml(topWhy)}</p>
     ${threatRows || '<p><i>No specific threats listed.</i></p>'}
-    <p style="margin-top:24px;">
-      <a href="#" onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#238636;color:#fff;border-radius:6px;text-decoration:none;">← Leave this site</a>
-      <a href="#" onclick="console.log('@@sab-proceed-once@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#9e6a03;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Proceed — don't warn me again for this site</a>
-      <a href="#" onclick="console.log('@@sab-proceed@@${encodeURIComponent(url)}');return false;" style="padding:10px 20px;background:#484f58;color:#fff;border-radius:6px;text-decoration:none;margin-left:12px;">Trust this site &amp; proceed</a>
+    <p style="margin-top:24px;line-height:2.6;">
+      <a href="#" onclick="console.log('@@sab-leave@@${encodeURIComponent(url)}');return false;" style="${btn}background:#238636;">← Leave this site</a>
+      <a href="#" onclick="console.log('@@sab-proceed-once@@${encodeURIComponent(url)}');return false;" style="${btn}background:#9e6a03;">Proceed — don't warn me again for this site</a>
+      <a href="#" onclick="console.log('@@sab-proceed@@${encodeURIComponent(url)}');return false;" style="${btn}background:#484f58;">Trust this site &amp; proceed</a>
     </p>
     <p style="color:#8b949e;font-size:12px;margin-top:20px;">This site was flagged by the pre-load security scan. <b>Proceed</b> loads it and remembers your choice — you won't be warned about this host again (undo in Settings → Security → Warning exceptions). The site is still scanned and the badge still shows its real risk. <b>Trust</b> is the stronger grant — it clears the verdict entirely and adds the host to your trust list.</p>
     <p style="font-size:12px;margin-top:16px;">
@@ -1996,9 +2037,10 @@ function createTab(url = '', container = 'default') {
         if (threatDetector) threatDetector.protectionLevel = analysis.protectionLevel;
         sendThreatAnalysis(view.webContents,
           trusted ? { ...analysis, trusted: true } : analysis);
-        // Blocklist hit on the main frame: show the interstitial instead of
-        // a bare network error (subresources are still net-cancelled).
-        const listed = blocklistHas(navHost);
+        // Malware-list hit on the main frame: show the interstitial instead
+        // of a bare network error (subresources are still net-cancelled).
+        // Deliberately the malware-only set — see NAV_WARNING_GROUPS.
+        const listed = navBlocklistHas(navHost);
         if (listed && !analysis.threats.some(t => t.type === 'blocklist')) {
           analysis.threats.push({
             type: 'blocklist', severity: 'HIGH',
@@ -5445,6 +5487,7 @@ function applyProxyAllSessions(cfg) {
 async function setupAdvancedPrivacyProtection() {
   const blocklist = loadBlocklist();
   blockSet = new Set(blocklist); // module-level: shared with the nav gate
+  navBlockSet = loadNavBlocklist();
   maybeRefreshBlocklist(); // weekly upstream sync — fire-and-forget
   hardenSession(session.defaultSession);
   // Enhanced IP protection
