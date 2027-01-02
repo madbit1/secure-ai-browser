@@ -2592,9 +2592,16 @@ async function ensureBackend() {
     return true; // already running (e.g. npm start)
   } catch (e) { /* not running — spawn it */ }
 
-  const py = process.platform === 'win32'
+  // Prefer the embeddable runtime — self-contained and relocatable, so it
+  // works on any machine. The venv is dev-only: venvs hard-code the absolute
+  // path of the interpreter that created them, so a bundled venv only ever
+  // runs on the machine that built it (every shipped install was broken
+  // this way until runtime/ existed).
+  const rtPy = path.join(__dirname, 'backend', 'runtime', process.platform === 'win32' ? 'python.exe' : 'bin/python');
+  const venvPy = process.platform === 'win32'
     ? path.join(__dirname, 'backend', '.venv', 'Scripts', 'python.exe')
     : path.join(__dirname, 'backend', '.venv', 'bin', 'python');
+  const py = fs.existsSync(rtPy) ? rtPy : venvPy;
 
   if (!fs.existsSync(py)) return false;
 

@@ -4,6 +4,7 @@ dist/*
 !dist/*.yml
 !dist/*.blockmap
 backend/.venv/
+backend/runtime/
 backend/tor/
 backend/tor-data/
 backend/data/

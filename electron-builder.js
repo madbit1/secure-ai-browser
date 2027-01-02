@@ -23,6 +23,7 @@ module.exports = {
     '!tests/**',
     '!fp-test/**',
     '!backend/tor-data/**',
+    '!backend/.venv/**',
     '!backend/backend.log',
     '!backend/__pycache__/**',
     '!**/*.log'

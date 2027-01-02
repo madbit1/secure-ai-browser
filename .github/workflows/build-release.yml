@@ -77,16 +77,19 @@ jobs:
           Copy-Item -Recurse tor/pluggable_transports backend/tor/
           if (-not (Test-Path backend/tor/tor.exe)) { Write-Error 'FATAL: tor.exe missing after extract'; exit 1 }
 
-      # backend/.venv is likewise gitignored — without it the installed
-      # backend can't start at all (no fastapi/uvicorn). Build it the same
-      # way the local dev tree has it so electron-builder bundles it.
-      - name: Provision backend venv
+      # The backend needs a Python runtime IN the installer — but a venv is
+      # not it: venvs hard-code the creating interpreter's absolute path, so
+      # a venv built on the CI runner refuses to start on any user machine
+      # (and even locally-built installers only ever worked on the dev box).
+      # The embeddable distro is relocatable — provision_runtime.ps1 fetches
+      # the hash-pinned python.org build, pip-installs deps into it, and
+      # smoke-tests the imports. Gitignored like the venv, bundled via '**/*'.
+      - name: Provision backend runtime (embeddable python)
         shell: pwsh
         run: |
-          python -m venv backend/.venv
-          backend/.venv/Scripts/python.exe -m pip install --quiet --upgrade pip
-          backend/.venv/Scripts/python.exe -m pip install --quiet -r backend/requirements.txt
-          if (-not (Test-Path backend/.venv/Scripts/pythonw.exe)) { Write-Error 'FATAL: venv provisioning failed'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/provision_runtime.ps1
+          if ($LASTEXITCODE -ne 0) { Write-Error 'FATAL: runtime provisioning failed'; exit 1 }
+          if (-not (Test-Path backend/runtime/python.exe)) { Write-Error 'FATAL: backend/runtime/python.exe missing'; exit 1 }
 
       - name: Build installer
         # Call the builder CLI directly — the `electron-builder` bin shim has
@@ -106,8 +109,8 @@ jobs:
           if (-not $exe) { Write-Error "FATAL: no installer in dist/ — build produced nothing"; exit 1 }
           Write-Output "installer OK: $($exe.Name) ($([math]::Round($exe.Length/1MB))MB)"
           if (-not (Test-Path 'dist/win-unpacked/resources/app/backend/tor/tor.exe')) { Write-Error 'FATAL: tor.exe missing from package — refusing to publish a broken update'; exit 1 }
-          if (-not (Test-Path 'dist/win-unpacked/resources/app/backend/.venv/Scripts/pythonw.exe')) { Write-Error 'FATAL: backend venv missing from package — refusing to publish a broken update'; exit 1 }
-          Write-Output 'package completeness OK: tor + venv present'
+          if (-not (Test-Path 'dist/win-unpacked/resources/app/backend/runtime/python.exe')) { Write-Error 'FATAL: backend runtime missing from package — refusing to publish a broken update'; exit 1 }
+          Write-Output 'package completeness OK: tor + python runtime present'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
