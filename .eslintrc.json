@@ -10,7 +10,7 @@
     "ecmaVersion": 2022,
     "sourceType": "module"
   },
-  "ignorePatterns": ["backend/**"],
+  "ignorePatterns": ["backend/**", "dist/**"],
   "overrides": [
     {
       "files": ["privacy-preload.js", "fingerprint-shield.js"],
@@ -21,7 +21,8 @@
     "window": "readonly"
   },
   "rules": {
-    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }]
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
+    "no-empty": ["error", { "allowEmptyCatch": true }]
   }
 }
 

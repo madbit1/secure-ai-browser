@@ -23,6 +23,7 @@ function clean(v, max = MAX_FIELD) {
   // Strip control chars (keep newlines/tabs), cap length, coerce to string
   return String(v == null ? '' : v)
     .replace(/[^\S\n]+/g, ' ')
+    // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
     .slice(0, max)
     .trim();
