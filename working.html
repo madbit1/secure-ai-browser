@@ -1555,20 +1555,20 @@
             if (on) d.title = `Compatibility mode ON for ${host} — fingerprint shield relaxed (scanning + blocklist still on)`;
             return on;
         }
-        // "Report broken site" — Brave-style: pre-filled GitHub issue form
-        // carrying the active URL + app version so reports arrive actionable.
+        // "Report broken site" — no-account form on the project site: the
+        // worker files the GitHub issue server-side, so normal users never
+        // hit a sign-in wall. Pre-filled with the active URL + app version.
         async function reportBrokenSite() {
             const api = window.browserAPI;
             if (!api || !api.createTab) return;
             const url = api.appActiveUrl ? await api.appActiveUrl() : document.getElementById('urlInput').value;
             const ver = api.appVersionLabel ? await api.appVersionLabel() : '';
             const q = new URLSearchParams({
-                template: 'site_compatibility.yml',
-                title: `[site]: ${currentHost() || 'page issue'}`,
+                type: 'broken-site',
                 url: url || '',
                 version: ver
             });
-            api.createTab(`https://github.com/madbit1/secure-ai-browser/issues/new?${q}`);
+            api.createTab(`https://secure-ai-browser.hashpeekpower.workers.dev/report?${q}`);
         }
         async function refreshCompatBtn() {
             const btn = document.getElementById('compatBtn');

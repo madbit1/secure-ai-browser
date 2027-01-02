@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report a problem — Secure AI Browser</title>
+<style>
+  :root {
+    --bg:#0d1117; --surface:#161b22; --border:#30363d;
+    --text:#c9d1d9; --dim:#8b949e; --accent:#58a6ff; --ok:#3fb950; --err:#f85149;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height:1.5; padding:32px 16px 60px;
+  }
+  .wrap { max-width:640px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin:0 0 6px; }
+  .sub { color:var(--dim); font-size:.92rem; margin:0 0 24px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:24px; }
+  label { display:block; font-size:.88rem; font-weight:600; margin:16px 0 6px; }
+  label .opt { color:var(--dim); font-weight:400; }
+  input[type=text], input[type=email], select, textarea {
+    width:100%; background:var(--bg); border:1px solid var(--border); border-radius:8px;
+    color:var(--text); padding:9px 12px; font-size:.92rem; font-family:inherit;
+  }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--accent); }
+  textarea { resize:vertical; min-height:110px; }
+  .hint { font-size:.8rem; color:var(--dim); margin-top:4px; }
+  button {
+    margin-top:22px; width:100%; padding:12px; border:1px solid transparent; border-radius:8px;
+    background:var(--accent); color:#fff; font-size:1rem; font-weight:600; cursor:pointer;
+  }
+  button:disabled { opacity:.55; cursor:default; }
+  button:hover:not(:disabled) { filter:brightness(1.1); }
+  #status { margin-top:16px; padding:12px 14px; border-radius:8px; font-size:.9rem; display:none; }
+  #status.ok { display:block; background:rgba(63,185,80,.12); border:1px solid var(--ok); }
+  #status.err { display:block; background:rgba(248,81,73,.12); border:1px solid var(--err); }
+  #status a { color:var(--accent); }
+  .alt { margin-top:18px; font-size:.85rem; color:var(--dim); text-align:center; }
+  .alt a { color:var(--accent); text-decoration:none; }
+  .privacy { font-size:.8rem; color:var(--dim); margin-top:14px; }
+  .hp { position:absolute; left:-9999px; top:-9999px; visibility:hidden; }
+  .back { display:block; margin-top:22px; text-align:center; color:var(--accent); text-decoration:none; font-size:.88rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📝 Report a problem</h1>
+  <p class="sub">No account needed — your report goes straight to the developers as a tracked issue.</p>
+
+  <div class="card">
+    <form id="form" novalidate>
+      <label for="type">What kind of report?</label>
+      <select id="type" name="type">
+        <option value="broken-site">A website doesn't work in Secure AI Browser</option>
+        <option value="bug">Something in the browser itself is broken</option>
+        <option value="false-positive">A safe site was blocked or warned</option>
+        <option value="feature">Feature request / suggestion</option>
+        <option value="other">Something else</option>
+      </select>
+
+      <label for="url">Website address <span class="opt">(if it's about a specific site)</span></label>
+      <input type="text" id="url" name="url" placeholder="https://example.com/page">
+
+      <label for="problem">What happened? <span class="opt">(required)</span></label>
+      <input type="text" id="problem" name="problem" placeholder="e.g. The login button does nothing when I click it" required>
+      <div class="hint">One short sentence is fine — plain words, no technical detail needed.</div>
+
+      <label for="expected">What should have happened instead? <span class="opt">(optional)</span></label>
+      <input type="text" id="expected" name="expected" placeholder="e.g. In another browser the login page opens">
+
+      <label for="details">Anything else? <span class="opt">(optional)</span></label>
+      <textarea id="details" name="details" placeholder="Error messages you saw, what you tried, when it started…"></textarea>
+
+      <label for="version">Browser version <span class="opt">(optional)</span></label>
+      <input type="text" id="version" name="version" placeholder="e.g. 0.3.31 — shown in Settings → About">
+
+      <label for="contact">Email for follow-up <span class="opt">(optional — only if you want a reply)</span></label>
+      <input type="email" id="contact" name="contact" placeholder="you@example.com">
+
+      <!-- Honeypot: invisible to humans, bots fill it -->
+      <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+      <button type="submit" id="submit">Send report</button>
+      <div id="status"></div>
+
+      <p class="privacy">Your report is filed as a public issue on the project's GitHub tracker so the developers
+      can track it. Don't include passwords or private information. Reports are rate-limited to prevent abuse.</p>
+    </form>
+  </div>
+
+  <p class="alt">Have a GitHub account? You can also <a href="https://github.com/madbit1/secure-ai-browser/issues/new/choose">file it directly on GitHub</a>.</p>
+  <a class="back" href="/">← Back to Secure AI Browser</a>
+</div>
+
+<script>
+  // Pre-fill from query params — the browser passes url + version when it
+  // opens this page from the safety panel.
+  const q = new URLSearchParams(location.search);
+  if (q.get('url')) document.getElementById('url').value = q.get('url');
+  if (q.get('version')) document.getElementById('version').value = q.get('version');
+  if (q.get('type')) document.getElementById('type').value = q.get('type');
+
+  const form = document.getElementById('form');
+  const status = document.getElementById('status');
+  const submit = document.getElementById('submit');
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const problem = document.getElementById('problem').value.trim();
+    if (!problem) {
+      status.className = 'err';
+      status.textContent = 'Please describe what happened — one sentence is enough.';
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+    status.className = ''; status.style.display = 'none';
+    try {
+      const r = await fetch('/api/report', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: document.getElementById('type').value,
+          url: document.getElementById('url').value,
+          problem,
+          expected: document.getElementById('expected').value,
+          details: document.getElementById('details').value,
+          version: document.getElementById('version').value,
+          contact: document.getElementById('contact').value,
+          website: form.website.value // honeypot
+        })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.ok) {
+        status.className = 'ok';
+        status.innerHTML = '✅ Thank you — your report was filed as issue <b>#' + (data.number || '?') + '</b>. The developers will see it in the tracker.';
+        form.reset();
+      } else {
+        status.className = 'err';
+        status.textContent = data.error || 'Something went wrong — please try again in a moment.';
+      }
+    } catch (err) {
+      status.className = 'err';
+      status.textContent = 'Network error — check your connection and try again.';
+    }
+    submit.disabled = false;
+    submit.textContent = 'Send report';
+  });
+</script>
+</body>
+</html>

@@ -1,5 +1,11 @@
 name = "secure-ai-browser"
 compatibility_date = "2025-06-01"
+main = "src/worker.js"
 
 [assets]
 directory = "./public"
+binding = "ASSETS"
+
+[[kv_namespaces]]
+binding = "REPORTS_RL"
+id = "be05e62c7c5145aeb538dcf0210e74d4"
