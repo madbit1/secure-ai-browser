@@ -995,10 +995,25 @@ const BLOCKLIST_APEX_ALLOW = new Set([
   'salesforce.com'
 ]);
 
+// Individually-listed subdomains that are load-bearing parts of an
+// allowed platform — the apex exemption can't reach them since the
+// suffix-walk hits the explicit entry first. support.github.com is
+// GitHub's "Contact" link; docs/raw/github.dev are everyday dev hosts.
+// Telemetry siblings (collector.github.com, copilot-telemetry.*) stay
+// listed and blocked.
+const BLOCKLIST_EXEMPT = new Set([
+  'support.github.com', 'docs.github.com', 'github.dev',
+  'raw.githubusercontent.com', 'gist.github.com',
+  'api.github.com', 'objects.githubusercontent.com',
+  'codeload.github.com', 'github.githubassets.com',
+  'avatars.githubusercontent.com', 'githubstatus.com'
+]);
+
 function blocklistHas(hostname) {
   const parts = String(hostname || '').split('.');
   for (let i = 0; i < parts.length - 1; i++) {
     const suffix = parts.slice(i).join('.');
+    if (BLOCKLIST_EXEMPT.has(suffix)) return false;
     if (BLOCKLIST_APEX_ALLOW.has(suffix)) continue;
     if (blockSet.has(suffix)) return true;
   }
@@ -4266,7 +4281,11 @@ ipcMain.handle('reorder-tab', (_e, { from, to }) => {
 // A persistent info sheet under the toolbar (site safety panel) — unlike
 // chrome-overlay it resizes the view instead of hiding it.
 ipcMain.handle('chrome-sheet', (_e, px) => {
-  chromeSheetHeight = Math.max(0, Math.min(400, Number(px) || 0));
+  // Cap by real window space, not a fixed 400 — a taller panel (e.g. the
+  // "Why do we check this" explainer) was getting its bottom clipped by
+  // the page view when the window allowed more than 400px.
+  const room = mainWindow ? mainWindow.getContentBounds().height - chromeHeightPx - 8 : 400;
+  chromeSheetHeight = Math.max(0, Math.min(Math.max(0, room), Number(px) || 0));
   if (chromeOverlay === 0) { layoutActiveView(); if (dtDocked()) dockDevTools(); }
   return chromeSheetHeight;
 });

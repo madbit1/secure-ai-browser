@@ -54,6 +54,7 @@
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
             background: var(--bg);
             color: var(--text);
+            overflow-x: hidden;
         }
 
         #toolbar {
@@ -255,20 +256,21 @@
         #safetyPanel {
             display: none;
             position: fixed;
-            left: 0; right: 0; top: 140px;
+            left: 0; right: 0; top: var(--chrome-h, 140px);
             background: var(--surface);
             border-bottom: 1px solid var(--border);
             padding: 14px 18px;
             z-index: 900;
             font-size: 13px;
             color: var(--text);
-            max-height: calc(100vh - 150px);
+            max-height: calc(100vh - var(--chrome-h, 140px) - 10px);
             overflow-y: auto;
+            overflow-x: hidden;
         }
 
         #safetyPanel.open { display: block; }
         #safetyPanel h4 { margin: 0 0 8px; color: var(--accent); font-size: 14px; }
-        .safety-line { margin: 5px 0; line-height: 1.5; color: var(--text); }
+        .safety-line { margin: 5px 0; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
         .safety-chip { display:inline-block; padding:2px 10px; border-radius:10px; font-weight:600; margin-right:8px; }
         .safety-chip.ok { background:#238636; color:#fff; }
         .safety-chip.warn { background:#9e6a03; color:#fff; }
@@ -277,7 +279,7 @@
         .vote-btn:hover { border-color:var(--accent); }
         .vote-btn.selected { border-color:var(--accent); background:var(--accent-dim); }
         #whyCheck { cursor:pointer; color:var(--accent); font-size:12px; }
-        #whyCheckBody { display:none; margin-top:8px; color:var(--text-dim); line-height:1.6; font-size:12px; background:var(--bg); border-radius:8px; padding:10px; }
+        #whyCheckBody { display:none; margin-top:8px; color:var(--text-dim); line-height:1.6; font-size:12px; background:var(--bg); border-radius:8px; padding:10px; overflow-wrap: break-word; max-width: 1100px; }
         #whyCheckBody.open { display:block; }
 
         .pin-btn {
@@ -1300,7 +1302,12 @@
                 document.getElementById('safeModeBanner').offsetHeight +
                 document.getElementById('tabs').offsetHeight +
                 document.getElementById('favoritesBar').offsetHeight +
-                document.getElementById('pwPrompt').offsetHeight;
+                document.getElementById('pwPrompt').offsetHeight +
+                document.getElementById('extPrompt').offsetHeight;
+            // The safety sheet hangs exactly below the chrome — anchor it to
+            // the same measurement main uses, and let its max-height shrink
+            // so the bottom can never run past the window edge.
+            document.documentElement.style.setProperty('--chrome-h', h + 'px');
             window.browserAPI.chromeHeight(h);
         }
         window.addEventListener('resize', reportChromeHeight);
