@@ -164,7 +164,6 @@ def start_tor() -> bool:
         return _wait_for_socks()
     tor_bin = get_tor_binary_path()
     data_dir = os.path.join(_user_data_dir(), 'tor-data')
-    os.makedirs(data_dir, exist_ok=True)
     args = [
         tor_bin,
         '--SocksPort', f'{SOCKS_HOST}:{SOCKS_PORT}',
@@ -193,14 +192,47 @@ def start_tor() -> bool:
         else:
             sys.stderr.write("bridges configured but no pluggable transport binary found\n")
     try:
+        os.makedirs(data_dir, exist_ok=True)
         log_file = open(os.path.join(data_dir, 'tor.log'), 'ab')
+    except OSError as e:
+        sys.stderr.write(f"tor start failed — cannot write data dir {data_dir}: {e}\n")
+        return False
+    try:
         state.process = subprocess.Popen(
             args, stdout=log_file, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0,
         )
-    except Exception:
+    except Exception as e:
+        # Swallowing this silent is what made the Program Files outage
+        # invisible — the traceback is the whole diagnosis.
+        sys.stderr.write(f"tor spawn failed: {e}\n")
+        log_file.close()
         return False
+    log_file.close()  # child holds its own dup of the fd
     return _wait_for_socks()
+
+
+def _control_signal(sig: str) -> bool:
+    """SIGNAL via control port with cookie auth — works even for a tor we
+    did not spawn (backend restart orphans the process but not the cookie)."""
+    cookie_path = os.path.join(_user_data_dir(), 'tor-data', 'control_auth_cookie')
+    try:
+        with open(cookie_path, 'rb') as f:
+            cookie_hex = f.read().hex()
+    except OSError:
+        return False
+    try:
+        with socket.create_connection((CONTROL_HOST, CONTROL_PORT), timeout=10) as sock:
+            sock.sendall(f'AUTHENTICATE {cookie_hex}\r\n'.encode())
+            if "250" not in _control_reply(sock):
+                return False
+            sock.sendall(f'SIGNAL {sig}\r\n'.encode())
+            if "250" not in _control_reply(sock):
+                return False
+            sock.sendall(b"QUIT\r\n")
+        return True
+    except OSError:
+        return False
 
 
 def stop_tor() -> bool:
@@ -210,8 +242,16 @@ def stop_tor() -> bool:
             state.process.wait(timeout=10)
         except Exception:
             state.process.kill()
+    elif _socks_open():
+        # Orphaned tor (backend restarted while tor ran) — terminate it
+        # through the control port, otherwise "tor off" does nothing.
+        _control_signal('SHUTDOWN')
     state.process = None
-    return not _socks_open() or True
+    # tor takes a moment to release the SOCKS port after shutdown
+    deadline = time.time() + 5
+    while time.time() < deadline and _socks_open():
+        time.sleep(0.3)
+    return not _socks_open()
 
 
 def _control_reply(sock: socket.socket) -> str:
@@ -288,24 +328,7 @@ def circuit_hops() -> dict:
 
 def new_identity() -> bool:
     """Ask tor for a fresh circuit (SIGNAL NEWNYM) via the control port."""
-    cookie_path = os.path.join(_user_data_dir(), 'tor-data', 'control_auth_cookie')
-    try:
-        with open(cookie_path, 'rb') as f:
-            cookie_hex = f.read().hex()
-    except OSError:
-        return False
-    try:
-        with socket.create_connection((CONTROL_HOST, CONTROL_PORT), timeout=10) as sock:
-            sock.sendall(f'AUTHENTICATE {cookie_hex}\r\n'.encode())
-            if "250" not in _control_reply(sock):
-                return False
-            sock.sendall(b"SIGNAL NEWNYM\r\n")
-            if "250" not in _control_reply(sock):
-                return False
-            sock.sendall(b"QUIT\r\n")
-        return True
-    except OSError:
-        return False
+    return _control_signal('NEWNYM')
 
 
 def tor_status() -> dict:

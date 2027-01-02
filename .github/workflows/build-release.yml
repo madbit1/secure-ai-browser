@@ -75,6 +75,10 @@ jobs:
           New-Item -ItemType Directory -Force backend/tor | Out-Null
           Copy-Item tor/tor.exe, tor/tor-gencert.exe backend/tor/
           Copy-Item -Recurse tor/pluggable_transports backend/tor/
+          # geoip data — tor runs without it but logs errors and relay
+          # country info is absent. backend/data is gitignored like tor/.
+          New-Item -ItemType Directory -Force backend/data | Out-Null
+          Copy-Item data/geoip, data/geoip6 backend/data/
           if (-not (Test-Path backend/tor/tor.exe)) { Write-Error 'FATAL: tor.exe missing after extract'; exit 1 }
 
       # The backend needs a Python runtime IN the installer — but a venv is
