@@ -40,6 +40,19 @@ class TorState:
 state = TorState()
 
 
+def _user_data_dir() -> str:
+    # Mutable state (tor-data, tor.log, tor-config.json) can NOT live beside
+    # the install: in per-machine installs that's Program Files, which is
+    # read-only to the unelevated browser — tor died with a 500 on start.
+    # Match Electron's userData root so all app state is in one place.
+    d = os.environ.get('SAB_DATA_DIR')
+    if d:
+        return d
+    if os.name == 'nt':
+        return os.path.join(os.environ.get('APPDATA') or _here(), 'secure-ai-browser')
+    return os.path.join(os.path.expanduser('~'), '.config', 'secure-ai-browser')
+
+
 def _here() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
@@ -70,7 +83,7 @@ def get_pt_binary_path() -> str | None:
 
 
 def _config_path() -> str:
-    return os.path.join(_here(), 'tor-config.json')
+    return os.path.join(_user_data_dir(), 'tor-config.json')
 
 
 def load_bridge_config() -> dict:
@@ -150,7 +163,7 @@ def start_tor() -> bool:
     if state.process and state.process.poll() is None:
         return _wait_for_socks()
     tor_bin = get_tor_binary_path()
-    data_dir = os.path.join(_here(), 'tor-data')
+    data_dir = os.path.join(_user_data_dir(), 'tor-data')
     os.makedirs(data_dir, exist_ok=True)
     args = [
         tor_bin,
@@ -213,7 +226,7 @@ def _control_reply(sock: socket.socket) -> str:
 
 def _control_getinfo(key: str) -> str | None:
     """One-shot GETINFO on the control port; returns the value or None."""
-    cookie_path = os.path.join(_here(), 'tor-data', 'control_auth_cookie')
+    cookie_path = os.path.join(_user_data_dir(), 'tor-data', 'control_auth_cookie')
     try:
         with open(cookie_path, 'rb') as f:
             cookie_hex = f.read().hex()
@@ -275,7 +288,7 @@ def circuit_hops() -> dict:
 
 def new_identity() -> bool:
     """Ask tor for a fresh circuit (SIGNAL NEWNYM) via the control port."""
-    cookie_path = os.path.join(_here(), 'tor-data', 'control_auth_cookie')
+    cookie_path = os.path.join(_user_data_dir(), 'tor-data', 'control_auth_cookie')
     try:
         with open(cookie_path, 'rb') as f:
             cookie_hex = f.read().hex()

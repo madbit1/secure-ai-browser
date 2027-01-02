@@ -143,7 +143,19 @@ def get_blocklist_hosts():
 # --- Site safety votes ---
 # Per-device votes on whether a site feels safe. Stored locally; the API
 # shape is host-ready so a real deployment could aggregate across users.
-_VOTES_PATH = _Path(__file__).parent / "votes.json"
+# Writable state belongs in the per-user data root, never beside the
+# install — Program Files is read-only to the unelevated browser.
+def _user_data_dir() -> _Path:
+    import os as _os
+    d = _os.environ.get('SAB_DATA_DIR')
+    if d:
+        return _Path(d)
+    if _os.name == 'nt':
+        return _Path(_os.environ.get('APPDATA') or str(_Path(__file__).parent)) / 'secure-ai-browser'
+    return _Path(_os.path.expanduser('~')) / '.config' / 'secure-ai-browser'
+
+
+_VOTES_PATH = _user_data_dir() / "votes.json"
 
 
 def _load_votes():
@@ -154,6 +166,7 @@ def _load_votes():
 
 
 def _save_votes(data):
+    _VOTES_PATH.parent.mkdir(parents=True, exist_ok=True)
     _VOTES_PATH.write_text(_json.dumps(data, indent=2), encoding="utf-8")
 
 
