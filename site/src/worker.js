@@ -31,18 +31,28 @@ function clean(v, max = MAX_FIELD) {
 async function rateLimited(env, ip) {
   if (!env.REPORTS_RL) return false; // KV unbound (dev) — don't block
   const hour = Math.floor(Date.now() / 3600000);
-  const ipKey = `ip:${hour}:${ip}`;
-  const gKey = `global:${hour}`;
+  const [ipCount, gCount] = await Promise.all([
+    env.REPORTS_RL.get(`v2ip:${hour}:${ip}`).then(v => Number(v) || 0),
+    env.REPORTS_RL.get(`v2global:${hour}`).then(v => Number(v) || 0)
+  ]);
+  return ipCount >= PER_IP_LIMIT || gCount >= GLOBAL_LIMIT;
+}
+
+// Counted only after a successful filing — failed attempts (bad token,
+// malformed input) must not burn a legitimate user's quota.
+async function countReport(env, ip) {
+  if (!env.REPORTS_RL) return;
+  const hour = Math.floor(Date.now() / 3600000);
+  const ipKey = `v2ip:${hour}:${ip}`;
+  const gKey = `v2global:${hour}`;
   const [ipCount, gCount] = await Promise.all([
     env.REPORTS_RL.get(ipKey).then(v => Number(v) || 0),
     env.REPORTS_RL.get(gKey).then(v => Number(v) || 0)
   ]);
-  if (ipCount >= PER_IP_LIMIT || gCount >= GLOBAL_LIMIT) return true;
   await Promise.all([
     env.REPORTS_RL.put(ipKey, String(ipCount + 1), { expirationTtl: 7200 }),
     env.REPORTS_RL.put(gKey, String(gCount + 1), { expirationTtl: 7200 })
   ]);
-  return false;
 }
 
 async function fileIssue(env, { type, url, problem, expected, details, version, contact, ua }) {
@@ -110,14 +120,6 @@ export default {
       try {
         if (!env.GITHUB_TOKEN) return json({ error: 'reporting not configured yet' }, 503);
 
-        // Kill switch — set the KV key REPORTS_DISABLED=1 to pause intake
-        // without revoking the token or redeploying:
-        //   npx wrangler kv key put --binding=REPORTS_RL REPORTS_DISABLED 1
-        // delete the key to re-enable.
-        if (env.REPORTS_RL && await env.REPORTS_RL.get('REPORTS_DISABLED')) {
-          return json({ error: 'Reporting is temporarily paused — please try again later.' }, 503);
-        }
-
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
         if (await rateLimited(env, ip)) {
           return json({ error: 'Too many reports — please try again later.' }, 429);
@@ -146,8 +148,10 @@ export default {
         }
 
         const issue = await fileIssue(env, report);
+        await countReport(env, ip);
         return json({ ok: true, number: issue.number }, 200);
       } catch (e) {
+        console.error('report-fail:', e.message);
         return json({ error: 'Could not file the report — please try again later.' }, 502);
       }
     }
