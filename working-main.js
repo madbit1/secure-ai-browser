@@ -2605,7 +2605,10 @@ async function ensureBackend() {
 
   if (!fs.existsSync(py)) return false;
 
-  backendProc = spawn(py, ['-m', 'backend.main'], {
+  // -I (isolated): ignore user site-packages, PYTHONPATH and python env
+  // vars — a stale package in the machine's roaming profile otherwise
+  // shadows the bundled ones and kills the backend on startup (build-110).
+  backendProc = spawn(py, ['-I', '-m', 'backend.main'], {
     cwd: __dirname,
     stdio: 'ignore',
     windowsHide: true

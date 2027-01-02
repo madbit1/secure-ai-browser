@@ -57,18 +57,27 @@ import site
 "@ | Set-Content -Path $pth.FullName -Encoding ascii
 
 # pip is not shipped in the embeddable distro - bootstrap it, then install
-# the backend's requirements into the runtime's own site-packages.
+# the backend's requirements into the runtime's own site-packages. --target is
+# mandatory, not decorative: without it pip detects the machine's user-site
+# and installs THERE instead of into the runtime — the runtime then ships
+# empty while the smoke test passes on the contaminated machine it was built
+# on (exactly the failure that shipped in build-110).
 $getpip = Join-Path $env:TEMP 'get-pip.py'
 Invoke-WebRequest -Uri 'https://bootstrap.pypa.io/get-pip.py' -OutFile $getpip
 $py = Join-Path $rt 'python.exe'
+$sp = Join-Path $rt 'Lib\site-packages'
+New-Item -ItemType Directory -Force $sp | Out-Null
 & $py $getpip --no-warn-script-location 2>&1 | Select-Object -Last 2
 if ($LASTEXITCODE -ne 0) { Write-Error 'FATAL: pip bootstrap failed'; exit 1 }
-& $py -m pip install --quiet --no-warn-script-location -r (Join-Path $root 'backend\requirements.txt')
+& $py -m pip install --quiet --no-warn-script-location --target $sp -r (Join-Path $root 'backend\requirements.txt')
 if ($LASTEXITCODE -ne 0) { Write-Error 'FATAL: pip install failed'; exit 1 }
 
-# Smoke test: the runtime must import the backend's deps without any base
-# python present (this is exactly what failed for installed users).
-$probe = & $py -c "import fastapi, uvicorn, pydantic; print('imports-ok')" 2>&1
+# Smoke test under -I (isolated): no user-site, no PYTHONPATH, no machine
+# contamination — if a dep isn't genuinely inside the runtime this fails,
+# and we verify WHERE fastapi resolved from, not just that it imported.
+$probe = & $py -I -c "import fastapi, uvicorn, pydantic; print('imports-ok', fastapi.__file__)" 2>&1
 if ($probe -notmatch 'imports-ok') { Write-Error "FATAL: runtime smoke test failed: $probe"; exit 1 }
+$spNorm = ($sp -replace '\\','\\') -replace '\.','\.'
+if ($probe -notmatch [regex]::Escape($rt.Substring(3))) { Write-Error "FATAL: fastapi resolved outside the runtime: $probe"; exit 1 }
 
 Write-Output "runtime provisioned at backend\runtime"
