@@ -110,6 +110,14 @@ export default {
       try {
         if (!env.GITHUB_TOKEN) return json({ error: 'reporting not configured yet' }, 503);
 
+        // Kill switch — set the KV key REPORTS_DISABLED=1 to pause intake
+        // without revoking the token or redeploying:
+        //   npx wrangler kv key put --binding=REPORTS_RL REPORTS_DISABLED 1
+        // delete the key to re-enable.
+        if (env.REPORTS_RL && await env.REPORTS_RL.get('REPORTS_DISABLED')) {
+          return json({ error: 'Reporting is temporarily paused — please try again later.' }, 503);
+        }
+
         const ip = request.headers.get('cf-connecting-ip') || 'unknown';
         if (await rateLimited(env, ip)) {
           return json({ error: 'Too many reports — please try again later.' }, 429);
